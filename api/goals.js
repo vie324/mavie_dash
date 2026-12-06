@@ -12,6 +12,7 @@
 // 保存先はSupabase / Upstash（api/_lib/kv.js）。未設定時は storage:'none' を返し、クライアントはlocalStorageに退避する。
 //
 // ?kind=payroll のときは給与・インセンティブ（2026年11月分〜）の設定・勤怠を扱う api/_lib/payroll.js に振り分ける
+// ?kind=mcp は Claude 連携（MCP サーバー・api/_lib/mcp/server.js）、?kind=mcp-key はその鍵の管理（オーナー専用）
 // （Vercel の Hobby プランは関数が12個までのため、新しい関数ファイルを増やさずここに同居させている）
 
 'use strict';
@@ -20,40 +21,21 @@ const { getSession, readJsonBody } = require('./_lib/auth');
 const { kvAvailable, kvGet, kvUpdate } = require('./_lib/kv');
 const { fetchSalonOne } = require('./_lib/salonone');
 const payrollHandler = require('./_lib/payroll');
+const mcpHandler = require('./_lib/mcp/server');
+const mcpKeyHandler = require('./_lib/mcp/key-api');
+const { GOALS_KEY, isAdminLike, validNum, scopeAllowed, applyGoalsPatch } = require('./_lib/goals-core');
 
-const GOALS_KEY = 'vie:goals';
 const SALARIES_KEY = 'vie:salaries';
-const MONTH_RE = /^\d{4}-\d{2}$/;
-const SCOPE_RE = /^(all|shop:\d+|staff:\d+)$/;
-const GOAL_FIELDS = new Set(['sales', 'newVisits', 'nextBookings', 'joins']);
 
 function bad(res, status, error, extra) {
     res.statusCode = status;
     res.end(JSON.stringify({ error, ...extra }));
 }
 
-function isAdminLike(session) {
-    return session.role === 'admin' || session.role === 'manager';
-}
-
-function validNum(v) {
-    const n = Number(v);
-    return isFinite(n) && n >= 0 && n <= 1e10 ? Math.round(n) : null;
-}
-
 async function shopStaffIds(shopId) {
     const raw = await fetchSalonOne('staffs', { shop_id: shopId });
     const staffs = Array.isArray(raw) ? raw : (raw.data || []);
     return new Set(staffs.filter(s => !s.deleted_at).map(s => String(s.id)));
-}
-
-// そのスコープの目標を扱えるか（閲覧・更新共通）
-function scopeAllowed(scope, session, allowedStaffIds) {
-    if (isAdminLike(session)) return true;
-    if (scope === `shop:${session.shopId}`) return true;
-    if (session.role === 'store') return scope.startsWith('staff:') && !!allowedStaffIds && allowedStaffIds.has(scope.slice(6));
-    if (session.role === 'staff') return scope === `staff:${session.staffId}`;
-    return false;
 }
 
 function scopeGoals(goals, session, allowedStaffIds) {
@@ -67,41 +49,6 @@ function scopeGoals(goals, session, allowedStaffIds) {
         }
     }
     return out;
-}
-
-// patch: { "YYYY-MM": { "<scope>": {sales,newVisits,nextBookings} | null } | null }
-// スコープ単位で置き換える（空の目標は削除）。
-function applyGoalsPatch(goals, patch, session, allowedStaffIds) {
-    for (const [month, scopes] of Object.entries(patch || {})) {
-        if (!MONTH_RE.test(month)) throw { code: 'invalid_request', detail: `month: ${month}` };
-        if (scopes === null) {
-            if (!isAdminLike(session)) throw { code: 'forbidden', detail: '月単位の削除は管理者のみ可能です' };
-            delete goals[month];
-            continue;
-        }
-        if (typeof scopes !== 'object') throw { code: 'invalid_request', detail: `month value: ${month}` };
-        for (const [scope, goal] of Object.entries(scopes)) {
-            if (!SCOPE_RE.test(scope)) throw { code: 'invalid_request', detail: `scope: ${scope}` };
-            if (!scopeAllowed(scope, session, allowedStaffIds)) throw { code: 'forbidden', detail: '権限のない目標です' };
-            if (!goals[month]) goals[month] = {};
-            if (goal === null) {
-                delete goals[month][scope];
-            } else {
-                if (typeof goal !== 'object') throw { code: 'invalid_request', detail: `goal: ${scope}` };
-                const cleaned = {};
-                for (const [f, v] of Object.entries(goal)) {
-                    if (!GOAL_FIELDS.has(f)) throw { code: 'invalid_request', detail: `field: ${f}` };
-                    if (v === null || v === '' || v === undefined) continue;
-                    const n = validNum(v);
-                    if (n === null) throw { code: 'invalid_request', detail: `value: ${f}` };
-                    if (n > 0) cleaned[f] = n;
-                }
-                if (Object.keys(cleaned).length) goals[month][scope] = cleaned;
-                else delete goals[month][scope];
-            }
-            if (Object.keys(goals[month]).length === 0) delete goals[month];
-        }
-    }
 }
 
 // patch: { "<staffId>": 金額 | null }
@@ -122,7 +69,10 @@ function requestKind(req) {
 }
 
 module.exports = async (req, res) => {
-    if (requestKind(req) === 'payroll') return payrollHandler(req, res);
+    const kind = requestKind(req);
+    if (kind === 'payroll') return payrollHandler(req, res);
+    if (kind === 'mcp') return mcpHandler(req, res);          // Claude 連携（MCP）: /api/mcp から振り分け
+    if (kind === 'mcp-key') return mcpKeyHandler(req, res);   // Claude 連携の鍵の管理（オーナー）
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
 

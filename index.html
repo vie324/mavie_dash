@@ -33,7 +33,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- ビルド済みTailwind（更新時は npm run build:css で再生成） -->
-    <link rel="stylesheet" href="assets/css/tailwind.css?v=9">
+    <link rel="stylesheet" href="assets/css/tailwind.css?v=10">
 
     <!-- Chart.js 4.4.7 / Lucide 0.469.0（同梱・オフライン対応） -->
     <script src="assets/vendor/chart.umd.min.js"></script>
@@ -1491,6 +1491,39 @@
                     </p>
                 </div>
 
+                <!-- Claude 連携（MCP）: Claude からダッシュボードの数字を読んだり、月の目標を入力したりする（オーナー専用・docs/CLAUDE_MCP.md） -->
+                <div class="premium-card p-6" id="mcp-card">
+                    <h3 class="text-lg font-display font-bold text-accent-900 mb-1 flex items-center gap-2">
+                        <i data-lucide="bot" class="w-5 h-5 text-primary-500"></i>Claude 連携
+                    </h3>
+                    <p class="text-xs text-surface-500 mb-4">
+                        Claude（claude.ai・デスクトップ・スマホアプリ）から、売上・来店・客単価の平均、目標と達成状況、日報の集計、給与・インセンティブ（見るだけ）を聞いたり、
+                        月の目標を計算して入力してもらえます。Claude が変更できるのは<strong>月の目標だけ</strong>です。お客様の個人情報は渡しません。
+                    </p>
+                    <div id="mcp-status" class="text-sm mb-3">読み込み中…</div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" id="mcp-issue-btn" class="btn-primary py-2 px-4 text-sm">鍵を発行</button>
+                        <button type="button" id="mcp-revoke-btn" class="btn-secondary py-2 px-4 text-sm hidden">鍵を無効にする</button>
+                    </div>
+                    <div id="mcp-issued" class="issued-panel hidden mt-4" aria-live="polite">
+                        <p class="issued-warn">⚠ 鍵はこの画面を閉じる・再読み込みすると二度と表示されません。今すぐ claude.ai に登録してください（なくしたら作り直せます）。人には教えないでください。</p>
+                        <div class="flex flex-wrap items-center gap-2 mt-2">
+                            <code id="mcp-key-value" class="block flex-1 min-w-0 break-all bg-surface-100 dark:bg-gray-700 px-2 py-1.5 rounded text-xs"></code>
+                            <button type="button" id="mcp-key-copy" class="btn-secondary py-1.5 px-3 text-xs">鍵をコピー</button>
+                        </div>
+                    </div>
+                    <div class="mt-4 rounded-xl bg-surface-50 dark:bg-gray-700/40 p-4 text-xs text-accent-800 dark:text-gray-200 space-y-2">
+                        <p class="font-semibold">claude.ai への登録のしかた</p>
+                        <ol class="list-decimal list-inside space-y-1">
+                            <li>claude.ai の「設定」→「コネクタ」→「カスタムコネクタを追加」を開く（Team プランは管理者が追加）</li>
+                            <li>名前: <code>vie ダッシュボード</code>、URL: <code id="mcp-url" class="break-all"></code> <button type="button" id="mcp-url-copy" class="underline">URLをコピー</button></li>
+                            <li>サインインの方法で「API キー」→ 送り方「Authorization: Bearer」を選び、上で発行した鍵を貼って保存</li>
+                            <li>チャットで「今月の平均客単価は？」「来月の目標を過去3か月の平均の10%増しで入れて」のように頼む</li>
+                        </ol>
+                        <p class="text-surface-500">Claude が目標を入力する前には、確認の画面が出ます。Claude Desktop・スマホアプリでも、claude.ai に登録したコネクタがそのまま使えます。</p>
+                    </div>
+                </div>
+
                 <div class="premium-card p-6">
                     <h3 class="text-lg font-display font-bold text-accent-900 mb-1 flex items-center gap-2">
                         <i data-lucide="users" class="w-5 h-5 text-primary-500"></i>スタッフアカウントの発行
@@ -1710,6 +1743,6 @@
         </footer>
     </div>
 
-    <script type="module" src="assets/js/app.js?v=8"></script>
+    <script type="module" src="assets/js/app.js?v=9"></script>
 </body>
 </html>

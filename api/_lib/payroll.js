@@ -245,4 +245,4 @@ module.exports = async (req, res) => {
 };
 
 // テスト用に内部関数を公開
-module.exports._internal = { applySettingsPatch, applyHoursPatch, normalizeHistory, scopeFor, canRead, pickSales, monthRange };
+module.exports._internal = { applySettingsPatch, applyHoursPatch, normalizeHistory, scopeFor, canRead, pickSales, monthRange, payrollSales, SETTINGS_KEY, hoursKey };

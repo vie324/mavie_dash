@@ -1,9 +1,9 @@
-/* vie Dashboard Service Worker (v12 - 給与: 個別の基本給・スタッフ向けインセンティブの見通し)
+/* vie Dashboard Service Worker (v13 - Claude 連携（MCP）)
  * - /api/ は常にネットワーク（キャッシュしない: 認証クッキー付きの動的データのため）
  * - 同一オリジンの静的アセットは stale-while-revalidate
  * - CDN（Chart.js等のバージョン固定URL）は cache-first
  */
-const VERSION = 'v12';
+const VERSION = 'v13';
 const STATIC_CACHE = `vie-static-${VERSION}`;
 const CDN_CACHE = `vie-cdn-${VERSION}`;
 
@@ -11,7 +11,7 @@ const PRECACHE = [
     './',
     './index.html',
     './manifest.webmanifest',
-    './assets/css/tailwind.css?v=9',
+    './assets/css/tailwind.css?v=10',
     './assets/css/dashboard.css?v=7',
     './assets/vendor/chart.umd.min.js',
     './assets/vendor/lucide.min.js',

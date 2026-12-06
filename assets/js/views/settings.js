@@ -31,7 +31,11 @@ export function init() {
             emit('data:manual');
         });
     }
-    on('tab:shown', id => { if (id === 'settings') { loadShiftRules(); loadAccounts(); } });
+    on('tab:shown', id => { if (id === 'settings') { loadShiftRules(); loadAccounts(); loadMcp(); } });
+    document.getElementById('mcp-issue-btn')?.addEventListener('click', issueMcpKey);
+    document.getElementById('mcp-revoke-btn')?.addEventListener('click', revokeMcpKey);
+    document.getElementById('mcp-key-copy')?.addEventListener('click', () => copyMcpText(document.getElementById('mcp-key-value')?.textContent || '', '鍵をコピーしました'));
+    document.getElementById('mcp-url-copy')?.addEventListener('click', () => copyMcpText(mcpUrl(), 'URLをコピーしました'));
     on('masters', renderAccounts);
     document.getElementById('accounts-body')?.addEventListener('click', onAccountsClick);
     document.getElementById('accounts-bulk-shop')?.addEventListener('change', renderBulkButton);
@@ -41,6 +45,97 @@ export function init() {
     document.getElementById('accounts-issued-close')?.addEventListener('click', closeIssued);
     updateUrlRoleUi();
     renderStatus();
+}
+
+// ---- Claude 連携（MCP）の鍵 ----
+// 鍵はサーバーで作り、ここに一度だけ表示する（サーバーには照合用のハッシュしか残らない）
+function mcpUrl() {
+    return `${location.origin}/api/mcp`;
+}
+
+async function mcpRequest(method, body) {
+    const res = await fetch('/api/goals?kind=mcp-key', {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+    });
+    let json = {};
+    try { json = await res.json(); } catch (_) { /* 空 */ }
+    if (!res.ok) throw Object.assign(new Error(json.error || 'error'), { body: json });
+    return json;
+}
+
+function renderMcp(st) {
+    const el = document.getElementById('mcp-status');
+    const urlEl = document.getElementById('mcp-url');
+    if (urlEl) urlEl.textContent = mcpUrl();
+    if (!el) return;
+    const issueBtn = document.getElementById('mcp-issue-btn');
+    const revokeBtn = document.getElementById('mcp-revoke-btn');
+    if (st.storage === 'none') {
+        el.innerHTML = '<span class="text-amber-700 dark:text-amber-300">サーバー保存（Supabase）が未設定のため、Claude 連携は使えません。</span>';
+        issueBtn?.setAttribute('disabled', '');
+        revokeBtn?.classList.add('hidden');
+        return;
+    }
+    issueBtn?.removeAttribute('disabled');
+    if (st.issued) {
+        const when = st.createdAt ? new Date(st.createdAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '';
+        el.innerHTML = `<span class="text-sage-600 font-semibold">✓ 鍵を発行済み</span><span class="text-surface-500 ml-2">（${esc(st.hint || '')}… ・ ${esc(when)} に発行）</span>`;
+        if (issueBtn) issueBtn.textContent = '鍵を作り直す';
+        revokeBtn?.classList.remove('hidden');
+    } else {
+        el.innerHTML = '<span class="text-surface-500">まだ鍵がありません。「鍵を発行」を押すと、Claude に登録する鍵ができます。</span>';
+        if (issueBtn) issueBtn.textContent = '鍵を発行';
+        revokeBtn?.classList.add('hidden');
+    }
+}
+
+async function loadMcp() {
+    try {
+        renderMcp(await mcpRequest('GET'));
+    } catch (e) {
+        const el = document.getElementById('mcp-status');
+        if (el) el.textContent = 'Claude 連携の状態を読み込めませんでした';
+    }
+}
+
+async function issueMcpKey() {
+    const btn = document.getElementById('mcp-issue-btn');
+    const again = btn?.textContent.includes('作り直す');
+    if (again && !confirm('鍵を作り直すと、今の鍵は使えなくなります（claude.ai に新しい鍵を登録し直す必要があります）。作り直しますか？')) return;
+    btn?.setAttribute('disabled', '');
+    try {
+        const st = await mcpRequest('POST', { action: 'issue' });
+        renderMcp(st);
+        const panel = document.getElementById('mcp-issued');
+        const val = document.getElementById('mcp-key-value');
+        if (val) val.textContent = st.key || '';
+        panel?.classList.remove('hidden');
+        toast('鍵を発行しました。この画面で一度だけ表示されます', 'success');
+    } catch (e) {
+        toast(e?.body?.detail || '鍵の発行に失敗しました', 'error');
+    } finally {
+        btn?.removeAttribute('disabled');
+    }
+}
+
+async function revokeMcpKey() {
+    if (!confirm('鍵を無効にすると、Claude からダッシュボードを使えなくなります。無効にしますか？')) return;
+    try {
+        renderMcp(await mcpRequest('POST', { action: 'revoke' }));
+        document.getElementById('mcp-issued')?.classList.add('hidden');
+        toast('鍵を無効にしました', 'success');
+    } catch (e) {
+        toast(e?.body?.detail || '無効にできませんでした', 'error');
+    }
+}
+
+async function copyMcpText(text, message) {
+    const ok = await copyText(text);
+    toast(ok ? message : 'コピーできませんでした。長押しで選択してコピーしてください', ok ? 'success' : 'warn');
 }
 
 // ---- スタッフ/店長アカウント（画面から発行） ----

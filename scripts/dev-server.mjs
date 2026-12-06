@@ -34,6 +34,7 @@ const routes = [
     { re: /^\/api\/accounts$/, handler: () => require(join(root, 'api/accounts.js')) },
     { re: /^\/api\/manifest$/, handler: () => require(join(root, 'api/manifest.js')) },
     { re: /^\/api\/goals$/, handler: () => require(join(root, 'api/goals.js')) },
+    { re: /^\/api\/mcp$/, handler: () => require(join(root, 'api/_lib/mcp/server.js')) }, // 本番は vercel.json で /api/goals?kind=mcp に振り分け
     { re: /^\/api\/cashbook$/, handler: () => require(join(root, 'api/cashbook.js')) },
     { re: /^\/api\/receipt$/, handler: () => require(join(root, 'api/receipt.js')) },
     { re: /^\/api\/data(-proxy|\/.+)$/, handler: () => require(join(root, 'api/_lib/data-handler.js')) },

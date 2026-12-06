@@ -1,34 +1,63 @@
 {
     "$schema": "https://openapi.vercel.sh/vercel.json",
-    "regions": ["hnd1"],
+    "regions": [
+        "hnd1"
+    ],
     "rewrites": [
-        { "source": "/api/data/:path(.*)", "destination": "/api/data-proxy?path=:path" }
+        {
+            "source": "/api/mcp",
+            "destination": "/api/goals?kind=mcp"
+        },
+        {
+            "source": "/api/data/:path(.*)",
+            "destination": "/api/data-proxy?path=:path"
+        }
     ],
     "headers": [
         {
             "source": "/sw.js",
             "headers": [
-                { "key": "Cache-Control", "value": "no-cache, must-revalidate" },
-                { "key": "Service-Worker-Allowed", "value": "/" }
+                {
+                    "key": "Cache-Control",
+                    "value": "no-cache, must-revalidate"
+                },
+                {
+                    "key": "Service-Worker-Allowed",
+                    "value": "/"
+                }
             ]
         },
         {
             "source": "/api/(.*)",
             "headers": [
-                { "key": "X-Content-Type-Options", "value": "nosniff" }
+                {
+                    "key": "X-Content-Type-Options",
+                    "value": "nosniff"
+                }
             ]
         },
         {
             "source": "/assets/((?!js/).*)",
             "headers": [
-                { "key": "Cache-Control", "value": "public, max-age=3600, stale-while-revalidate=86400" }
+                {
+                    "key": "Cache-Control",
+                    "value": "public, max-age=3600, stale-while-revalidate=86400"
+                }
             ]
         },
         {
             "source": "/assets/js/(.*)",
             "headers": [
-                { "key": "Cache-Control", "value": "no-cache" }
+                {
+                    "key": "Cache-Control",
+                    "value": "no-cache"
+                }
             ]
         }
-    ]
+    ],
+    "functions": {
+        "api/goals.js": {
+            "includeFiles": "assets/js/payroll/**"
+        }
+    }
 }
