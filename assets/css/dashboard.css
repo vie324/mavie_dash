@@ -3349,3 +3349,87 @@ body:not([data-active-tab="overview"]):not([data-active-tab="sales"]) #kpi-grid 
 .dark .next-repeat-cell.yes .next-repeat-label { color: #a3c2a6; }
 .next-repeat-cell .stepper-btn { width: 38px; height: 38px; font-size: 18px; border-radius: 9px; }
 .next-repeat-cell .stepper-input { height: 38px; font-size: 18px; padding: 0; }
+
+/* ---- 売上の内訳: 施術 / 物販 / 合計（data/split.js） ---- */
+:root { --split-service: #6e819c; --split-retail: #c9a96e; }
+.kpi-split {
+    display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px;
+    font-size: 11px; color: #6b6259; font-variant-numeric: tabular-nums;
+}
+.kpi-split:empty { display: none; }
+.kpi-split-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.kpi-split-item b { font-weight: 700; color: #3d4859; }
+.kpi-split-dot { width: 7px; height: 7px; border-radius: 9999px; flex-shrink: 0; }
+.kpi-split-dot.service, .split-bar-seg.service { background: var(--split-service); }
+.kpi-split-dot.retail, .split-bar-seg.retail { background: var(--split-retail); }
+.dark .kpi-split { color: #aea69a; }
+.dark .kpi-split-item b { color: #ece6dd; }
+@media (max-width: 767px) { .kpi-split { font-size: 10px; gap: 1px 8px; margin-top: 4px; } }
+
+.split-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 639px) { .split-cards { grid-template-columns: 1fr 1fr; } .split-card.split-total { grid-column: 1 / -1; } }
+.split-card {
+    border-radius: 14px; padding: 12px 14px; min-width: 0;
+    background: rgba(127,127,127,0.05); border: 1px solid rgba(127,127,127,0.1);
+    border-left-width: 4px;
+}
+.split-card.split-service { border-left-color: var(--split-service); }
+.split-card.split-retail { border-left-color: var(--split-retail); }
+.split-card.split-total { border-left-color: #3d4859; background: rgba(184,149,106,0.08); }
+.split-card-label { font-size: 11px; font-weight: 700; color: #7a7167; letter-spacing: 0.02em; }
+.split-card-value { font-size: 22px; font-weight: 700; color: #2f3742; font-variant-numeric: tabular-nums; line-height: 1.25; margin-top: 2px; overflow-wrap: anywhere; }
+.split-card-sub { font-size: 11px; color: #8a8076; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.dark .split-card { background: rgba(255,255,255,0.03); border-color: rgba(255,255,255,0.07); }
+.dark .split-card.split-service { border-left-color: var(--split-service); }
+.dark .split-card.split-retail { border-left-color: var(--split-retail); }
+.dark .split-card.split-total { border-left-color: #d1cac0; background: rgba(184,149,106,0.08); }
+.dark .split-card-label { color: #aea69a; }
+.dark .split-card-value { color: #f5efe8; }
+.dark .split-card-sub { color: #9a9288; }
+@media (max-width: 639px) { .split-card-value { font-size: 18px; } }
+.split-bar { display: flex; height: 10px; border-radius: 9999px; overflow: hidden; background: rgba(127,127,127,0.12); }
+.split-bar-seg { height: 100%; transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.split-bar-seg + .split-bar-seg { border-left: 2px solid rgba(255,255,255,0.85); }
+.dark .split-bar-seg + .split-bar-seg { border-left-color: rgba(30,31,35,0.9); }
+
+/* ---- ランキング: 範囲（この店舗 / 全店舗）と売上の種類（合計 / 施術 / 物販） ---- */
+.rank-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.rank-head-title { font-size: 14px; font-weight: 700; color: #3d4859; }
+.rank-head-sub { font-size: 11px; color: #8a8076; margin-top: 1px; }
+.rank-head-sub:empty { display: none; }
+.dark .rank-head-title { color: #ece6dd; }
+.dark .rank-head-sub { color: #9a9288; }
+.mini-seg {
+    display: inline-flex; gap: 3px; padding: 3px; border-radius: 11px;
+    background: rgba(127,127,127,0.09);
+}
+.mini-seg.hidden { display: none; }
+.mini-seg-full { display: flex; }
+.mini-seg-full button { flex: 1; }
+.mini-seg button {
+    min-height: 32px !important; padding: 4px 12px; border-radius: 8px;
+    font-size: 12px; font-weight: 700; color: #7a7167; white-space: nowrap;
+}
+.mini-seg button.active { background: #fff; color: #3d4859; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+.dark .mini-seg button { color: #aea69a; }
+.dark .mini-seg button.active { background: #2f343a; color: #f5efe8; }
+@media (max-width: 767px) { .mini-seg button { min-height: 36px !important; } }
+
+.rank-shop {
+    flex-shrink: 0; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
+    color: #566882; background: rgba(110,129,156,0.13);
+}
+.rank-shop.own { color: #866644; background: rgba(184,149,106,0.16); }
+.dark .rank-shop { color: #b7c3d4; background: rgba(110,129,156,0.2); }
+.dark .rank-shop.own { color: #dcc9b3; background: rgba(184,149,106,0.18); }
+.rank-row-me { outline: 1.5px solid rgba(184,149,106,0.55); outline-offset: -1.5px; }
+.rank-gap { text-align: center; font-size: 11px; color: #a39a8f; line-height: 1; padding: 2px 0; letter-spacing: 0.3em; }
+.rank-more {
+    display: block; width: 100%; margin-top: 6px; padding: 6px; border-radius: 9px;
+    font-size: 12px; font-weight: 700; color: #866644; background: rgba(184,149,106,0.08);
+}
+.rank-more:hover { background: rgba(184,149,106,0.16); }
+.dark .rank-more { color: #dcc9b3; }
+.rank-empty { font-size: 12px; color: #8a8076; padding: 10px 4px; }
+.rank-loading { opacity: 0.55; transition: opacity 0.2s ease; }

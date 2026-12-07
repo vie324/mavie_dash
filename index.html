@@ -39,7 +39,7 @@
     <script src="assets/vendor/chart.umd.min.js"></script>
     <script src="assets/vendor/lucide.min.js"></script>
 
-    <link rel="stylesheet" href="assets/css/dashboard.css?v=7">
+    <link rel="stylesheet" href="assets/css/dashboard.css?v=8">
 </head>
 <body class="bg-surface-50 text-accent-900 font-sans is-loading is-booting">
 
@@ -215,6 +215,8 @@
                         <span class="text-[10px] md:text-xs" id="yoy-sales"></span>
                         <span class="text-[10px] md:text-xs text-surface-500 basis-full" id="kpi-sales-alt"></span>
                     </div>
+                    <!-- 施術・物販の内訳（合計 = 上の総売上。views/overview.js・data/split.js） -->
+                    <div class="kpi-split" id="kpi-sales-split" aria-label="施術売上と物販売上の内訳"></div>
                     <div class="sparkline-wrap hidden md:block" id="spark-sales"></div>
                 </div>
 
@@ -475,11 +477,13 @@
                     <div id="store-race-bars" class="space-y-4 mb-6"></div>
                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                         <div class="overflow-x-auto">
-                            <table class="w-full text-sm">
+                            <table class="w-full text-sm whitespace-nowrap">
                                 <thead>
                                     <tr class="border-b border-surface-200 dark:border-accent-700 text-surface-500">
                                         <th class="text-left py-2 px-3 font-semibold">店舗</th>
-                                        <th class="text-right py-2 px-3 font-semibold">売上</th>
+                                        <th class="text-right py-2 px-3 font-semibold">売上（合計）</th>
+                                        <th class="text-right py-2 px-3 font-semibold">施術</th>
+                                        <th class="text-right py-2 px-3 font-semibold">物販</th>
                                         <th class="text-right py-2 px-3 font-semibold">達成率</th>
                                         <th class="text-right py-2 px-3 font-semibold">客単価</th>
                                         <th class="text-right py-2 px-3 font-semibold">新規</th>
@@ -554,6 +558,17 @@
                         </div>
                     </div>
                     <div id="staff-cards-view" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 md:gap-4 mb-6 md:mb-8"></div>
+                    <!-- ランキング（api/data/sales/ranking。この店舗 / 全店舗をまたいで） -->
+                    <div class="rank-head">
+                        <div class="min-w-0">
+                            <p class="rank-head-title">ランキング</p>
+                            <p class="rank-head-sub" id="rank-scope-note"></p>
+                        </div>
+                        <div class="mini-seg" id="rank-scope" role="group" aria-label="ランキングの範囲">
+                            <button type="button" data-rank-scope="shop" class="active" aria-pressed="true">この店舗</button>
+                            <button type="button" data-rank-scope="all" aria-pressed="false">全店舗</button>
+                        </div>
+                    </div>
                     <!-- スマホ/タブレットはランキングを切り替えで1つずつ表示 -->
                     <div class="rank-seg" id="rank-seg" role="tablist" aria-label="ランキングの種類">
                         <button type="button" data-rank-tab="sales" class="active" role="tab">売上</button>
@@ -563,6 +578,12 @@
                     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 rank-cols" id="rank-cols">
                         <div data-rank="sales" class="active">
                             <h4 class="text-sm font-semibold text-surface-600 mb-3 flex items-center gap-2"><i data-lucide="trophy" class="w-4 h-4 text-primary-500"></i>売上ランキング</h4>
+                            <!-- 売上ランキングの中身: 合計（施術＋物販）/ 施術 / 物販 -->
+                            <div class="mini-seg mini-seg-full mb-3" id="rank-sales-kind" role="group" aria-label="売上ランキングの売上">
+                                <button type="button" data-rank-kind="total" class="active" aria-pressed="true">合計</button>
+                                <button type="button" data-rank-kind="service" aria-pressed="false">施術</button>
+                                <button type="button" data-rank-kind="retail" aria-pressed="false">物販</button>
+                            </div>
                             <div id="sales-ranking-list" class="space-y-2"></div>
                         </div>
                         <div data-rank="new">
@@ -587,8 +608,9 @@
                             <p class="text-xs text-surface-500" id="st-shop">—</p>
                         </div>
                         <div class="ml-auto text-right">
-                            <p class="text-[10px] uppercase tracking-wider text-surface-500">店内売上ランク</p>
+                            <p class="text-[10px] uppercase tracking-wider text-surface-500" id="st-rank-label">店内売上ランク</p>
                             <p class="text-2xl font-display font-bold text-primary-500" id="st-rank">—</p>
+                            <p class="text-[11px] text-surface-500 dark:text-gray-400 tabular-nums hidden" id="st-rank-all"></p>
                         </div>
                     </div>
                 </div>
@@ -606,9 +628,10 @@
 
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
                     <div class="kpi-card accent-primary p-4 md:p-6">
-                        <p class="text-[10px] md:text-xs font-semibold text-surface-500 uppercase tracking-wider mb-2">売上</p>
+                        <p class="text-[10px] md:text-xs font-semibold text-surface-500 uppercase tracking-wider mb-2">売上（合計）</p>
                         <h2 class="text-lg md:text-2xl font-display font-bold text-accent-900" id="st-sales">¥0</h2>
                         <p class="text-xs text-surface-500 mt-1" id="st-sales-delta"></p>
+                        <div class="kpi-split" id="st-sales-split" aria-label="施術売上と物販売上の内訳"></div>
                     </div>
                     <div class="kpi-card accent-navy p-4 md:p-6">
                         <p class="text-[10px] md:text-xs font-semibold text-surface-500 uppercase tracking-wider mb-2">来店数</p>
@@ -840,7 +863,7 @@
 
                 <div class="premium-card p-5 md:p-6 hidden" id="input-monthly-section">
                     <h3 class="text-lg font-display font-bold text-accent-900 mb-1">物販売上（月次・税込）<span class="text-xs font-sans font-normal text-surface-500 ml-2" id="input-monthly-month"></span></h3>
-                    <p class="text-xs text-surface-500 mb-4">物販売上は通常SalonOneから自動取得されるため入力不要です。SalonOne側に物販が登録されていない場合のみ入力してください（インセンティブの施術40%/物販10%の区分に使用。変更すると自動保存）。</p>
+                    <p class="text-xs text-surface-500 mb-4">物販売上は通常SalonOneから自動取得されるため入力不要です。SalonOne側に物販が登録されていない場合のみ入力してください（給与の物販手当と、サマリー・売上詳細の「施術・物販」の内訳に使います。施術売上 = 売上 − 物販。変更すると自動保存）。</p>
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm whitespace-nowrap max-w-lg">
                             <thead>
@@ -902,6 +925,52 @@
                     </div>
                 </div>
 
+                <!-- 施術・物販の内訳（views/sales.js・data/split.js） -->
+                <div class="premium-card p-6" id="sales-split-section">
+                    <div class="flex items-center gap-3 mb-4">
+                        <div class="w-10 h-10 rounded-lg gradient-primary flex items-center justify-center flex-shrink-0">
+                            <i data-lucide="shopping-bag" class="w-5 h-5 text-white"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 class="text-lg font-display font-bold text-accent-900">施術・物販の内訳</h3>
+                            <p class="text-xs text-surface-500" id="sales-split-sub">—</p>
+                        </div>
+                    </div>
+                    <div class="split-cards">
+                        <div class="split-card split-service">
+                            <p class="split-card-label">施術売上</p>
+                            <p class="split-card-value" id="split-service">¥0</p>
+                            <p class="split-card-sub" id="split-service-sub"></p>
+                        </div>
+                        <div class="split-card split-retail">
+                            <p class="split-card-label">物販売上</p>
+                            <p class="split-card-value" id="split-retail">¥0</p>
+                            <p class="split-card-sub" id="split-retail-sub"></p>
+                        </div>
+                        <div class="split-card split-total">
+                            <p class="split-card-label">合計（施術＋物販）</p>
+                            <p class="split-card-value" id="split-total">¥0</p>
+                            <p class="split-card-sub" id="split-total-sub"></p>
+                        </div>
+                    </div>
+                    <div class="split-bar mt-4" id="split-bar" role="img" aria-label="施術と物販の割合"></div>
+                    <div class="overflow-x-auto mt-5 hidden" id="split-staff-wrap">
+                        <table class="w-full text-sm whitespace-nowrap">
+                            <thead>
+                                <tr class="border-b border-surface-200 dark:border-accent-700 text-surface-500">
+                                    <th class="text-left py-2 px-3 font-semibold">スタッフ</th>
+                                    <th class="text-right py-2 px-3 font-semibold">施術</th>
+                                    <th class="text-right py-2 px-3 font-semibold">物販</th>
+                                    <th class="text-right py-2 px-3 font-semibold">合計</th>
+                                    <th class="text-right py-2 px-3 font-semibold">物販の割合</th>
+                                </tr>
+                            </thead>
+                            <tbody id="split-staff-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="text-[11px] text-surface-500 dark:text-gray-400 mt-3" id="split-note"></p>
+                </div>
+
                 <div class="premium-card p-6">
                     <h3 class="text-lg font-display font-bold text-accent-900 mb-1">曜日別の傾向</h3>
                     <p class="text-xs text-surface-500 mb-4">期間内の曜日ごとの平均売上・平均来店数</p>
@@ -920,7 +989,7 @@
                             <thead>
                                 <tr class="border-b border-surface-200 dark:border-accent-700 text-surface-500">
                                     <th class="text-left py-2 px-3 font-semibold">日付</th>
-                                    <th class="text-right py-2 px-3 font-semibold">売上</th>
+                                    <th class="text-right py-2 px-3 font-semibold">売上（合計）</th>
                                     <th class="text-right py-2 px-3 font-semibold">消化売上</th>
                                     <th class="text-right py-2 px-3 font-semibold">来店</th>
                                     <th class="text-right py-2 px-3 font-semibold">新規</th>
@@ -1743,6 +1812,6 @@
         </footer>
     </div>
 
-    <script type="module" src="assets/js/app.js?v=9"></script>
+    <script type="module" src="assets/js/app.js?v=10"></script>
 </body>
 </html>

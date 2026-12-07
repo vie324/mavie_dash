@@ -13,6 +13,10 @@ import { getInsights, staffEstimate } from '../data/insights.js';
 import { canViewPayroll, payrollLoaded } from '../data/payroll.js';
 import { ruleForMonth } from '../payroll/config.js';
 import { staffOutlook, outlookHtml } from './payroll-outlook.js';
+import { staffSplit, splitInlineHtml, retailSourceLabel } from '../data/split.js';
+import { loadRanking, rankOf } from '../data/ranking.js';
+
+let rankAllToken = 0;
 
 export function init() {
     on('data:core', render);
@@ -59,7 +63,10 @@ function render() {
 
     const sorted = [...byStaff].sort((a, b) => salesOf(b) - salesOf(a));
     const rank = sorted.findIndex(r => String(r.staff_id) === String(staffId));
+    const brandWide = currentShopId() === 'all';
+    setText('st-rank-label', brandWide ? '全店舗の売上ランク' : '店内売上ランク');
     setText('st-rank', rank >= 0 ? `${rank + 1}位 / ${sorted.length}人` : '—');
+    renderRankAll(staffId, brandWide);
 
     setText('st-sales', yen(k.sales));
     const d = delta(k.sales, pk?.sales);
@@ -67,6 +74,12 @@ function render() {
     if (deltaEl) {
         deltaEl.textContent = d.text === '—' ? '' : `前期間比 ${d.text}`;
         deltaEl.style.color = d.dir === 'up' ? '#5d7d60' : d.dir === 'down' ? '#b08f8a' : '';
+    }
+    const splitEl = document.getElementById('st-sales-split');
+    if (splitEl) {
+        const sp = staffSplit(row || { staff_id: staffId });
+        splitEl.innerHTML = splitInlineHtml(sp);
+        splitEl.title = `施術 = 売上 − 物販。物販: ${retailSourceLabel(sp.source)}`;
     }
     setText('st-visits', `${num(k.visits)}名`);
     setText('st-visits-sub', `新規 ${num(k.newVisits)} / 再来 ${num(k.repeatVisits)}`);
@@ -79,6 +92,27 @@ function render() {
     renderPayroll(staffId, row);
     renderRadar(staffId, byStaff);
     renderMkGrid(staffId);
+}
+
+// 全店舗での売上ランク（店舗をまたいだ順位。/api/data/sales/ranking）。全店舗表示中は上の順位がそのまま全店舗なので出さない
+async function renderRankAll(staffId, brandWide) {
+    const el = document.getElementById('st-rank-all');
+    if (!el) return;
+    if (brandWide) { ++rankAllToken; el.classList.add('hidden'); return; }
+    // マイ成績を開いているときだけ取りに行く（開いたときは日報の読み込みで描き直される）
+    if (state.ui.activeTab !== 'staff-dashboard') return;
+    const token = ++rankAllToken;
+    try {
+        const data = await loadRanking({ cross: true });
+        if (token !== rankAllToken) return;
+        const hit = rankOf(data, 'total', staffId);
+        el.textContent = hit ? `全店舗 ${hit.rank}位 / ${hit.count}人` : '';
+        el.classList.toggle('hidden', !hit);
+    } catch (e) {
+        if (token !== rankAllToken) return;
+        console.warn('ranking load', e);
+        el.classList.add('hidden');
+    }
 }
 
 // インセンティブと給与の見込み（2026年11月分〜の制度・本人の分だけ）。サーバーはスタッフに本人の設定しか返さない

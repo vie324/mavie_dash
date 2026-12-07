@@ -1,6 +1,6 @@
 // サマリータブ + 共通ヘッダー部（スナップショット・KPIカード）
 
-import { state, on, isAdmin, isAdminLike, currentShopId, currentStaffId, staffName, shopName } from '../core/state.js';
+import { state, on, isAdmin, isAdminLike, isLocked, currentShopId, currentStaffId, staffName, shopName } from '../core/state.js';
 import { yen, yenShort, num, pct, esc, delta, applyDeltaBadge, countUp, todayStr, todayJst, monthLabel, shortDate, daysInMonth, ymd, dowJa } from '../core/format.js';
 import { kpisOf, scopedRow, monthlyBuckets, monthToDate, forecastMonth, salesOf, salesBasis, SALES_BASES } from '../data/salonone.js';
 import { getGoal, monthKey, scopeKey } from '../data/goals.js';
@@ -11,11 +11,41 @@ import { monthlyTotalsByStaff, staffWithEntryOn, emptyTotals, monthKeyOf, nextSt
 import { staffsOfShop, isStaffLocked } from '../core/state.js';
 import { switchTab } from '../ui/nav.js';
 import { getInsights, staffEstimate, insightsUsable } from '../data/insights.js';
+import { staffSplit, summarySplit, rangeMonths, retailSourceLabel, splitInlineHtml } from '../data/split.js';
+import { loadRanking } from '../data/ranking.js';
+
+// ランキングの表示設定（端末に保存）: 範囲 = この店舗 / 全店舗、売上ランキングの中身 = 合計 / 施術 / 物販
+const RANK_SCOPE_KEY = 'vie_rank_scope';
+const RANK_KIND_KEY = 'vie_rank_sales_kind';
+function lsGet(key, fallback, allowed) {
+    try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : fallback; } catch (_) { return fallback; }
+}
+function lsSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (_) { /* ignore */ }
+}
+const rankUi = {
+    scope: lsGet(RANK_SCOPE_KEY, 'shop', ['shop', 'all']),
+    kind: lsGet(RANK_KIND_KEY, 'total', ['total', 'service', 'retail']),
+    expanded: false,
+};
+let rankToken = 0;
+let rankingsStale = true;
+let lastRanking = null;   // { data, cross }
+let lastRace = null;      // 店舗対抗の行（物販の手入力を読み直したら表だけ描き直す）
 
 export function init() {
     on('data:core', renderCore);
     on('data:marketing', renderChannelShare);
-    on('data:manual', () => { renderBlogProgress(); if (state.data.summary) renderRingsSection(); });
+    on('data:manual', () => {
+        renderBlogProgress();
+        if (!state.data.summary) return;
+        renderRingsSection();
+        // 施術・物販の内訳は日報入力の物販（手入力）を使う
+        renderKpiSplit();
+        renderStaffCards();
+        renderStoreBenchmark();
+    });
+    on('tab:shown', id => { if (id === 'overview' && rankingsStale && state.data.summary) renderRankings(); });
     on('data:insights', renderBlogProgress);
     on('data:goals', () => {
         if (!state.data.summary) return;
@@ -31,6 +61,37 @@ export function init() {
         for (const b of document.querySelectorAll('#rank-seg button')) b.classList.toggle('active', b === btn);
         for (const col of document.querySelectorAll('#rank-cols > [data-rank]')) col.classList.toggle('active', col.dataset.rank === key);
     });
+    // ランキングの範囲（この店舗 / 全店舗）
+    document.getElementById('rank-scope')?.addEventListener('click', ev => {
+        const btn = ev.target.closest('button[data-rank-scope]');
+        if (!btn || btn.dataset.rankScope === rankUi.scope) return;
+        rankUi.scope = btn.dataset.rankScope;
+        rankUi.expanded = false;
+        lsSet(RANK_SCOPE_KEY, rankUi.scope);
+        renderRankings();
+    });
+    // 売上ランキングの中身（合計 / 施術 / 物販）
+    document.getElementById('rank-sales-kind')?.addEventListener('click', ev => {
+        const btn = ev.target.closest('button[data-rank-kind]');
+        if (!btn || btn.dataset.rankKind === rankUi.kind) return;
+        rankUi.kind = btn.dataset.rankKind;
+        lsSet(RANK_KIND_KEY, rankUi.kind);
+        setSegActive('rank-sales-kind', 'rankKind', rankUi.kind);
+        drawRankings();
+    });
+    document.getElementById('rank-cols')?.addEventListener('click', ev => {
+        if (!ev.target.closest('[data-rank-more]')) return;
+        rankUi.expanded = !rankUi.expanded;
+        drawRankings();
+    });
+}
+
+function setSegActive(id, dataKey, value) {
+    for (const b of document.querySelectorAll(`#${id} button`)) {
+        const on = b.dataset[dataKey] === value;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+    }
 }
 
 function currentGoal() {
@@ -188,6 +249,7 @@ function renderKpis() {
     const basis = SALES_BASES[salesBasis()];
     setText('kpi-sales-label', `総売上（${basis.short}）`);
     setText('kpi-sales-alt', salesBasis() === 'gross' ? `会計済み ${yen(cur.digest)}` : `粗売上 ${yen(cur.gross)}`);
+    renderKpiSplit();
     const goal = anchorGoal();
     setText('kpi-goal-ratio', goal?.sales ? pct(cur.sales / goal.sales * 100, 0) : '—');
     setYoy('yoy-sales', cur.sales, yoy?.sales);
@@ -216,6 +278,15 @@ function renderKpis() {
     setText('kpi-noshow', num(cur.noShows));
 
     renderSparklines();
+}
+
+// 総売上の施術・物販の内訳（合計 = 総売上）
+function renderKpiSplit() {
+    const el = document.getElementById('kpi-sales-split');
+    if (!el || !state.data.summary) return;
+    const s = summarySplit(state.data.summary, { staffId: currentStaffId() });
+    el.innerHTML = splitInlineHtml(s);
+    el.title = `施術 = 売上 − 物販。物販: ${retailSourceLabel(s.source)}`;
 }
 
 function setYoy(id, cur, prevYear) {
@@ -453,7 +524,7 @@ async function renderStoreRace() {
         const goal = getGoal(mk, shop.id, 'all');
         const k = kpisOf(summary);
         return {
-            shop, k, mtd,
+            shop, k, mtd, summary,
             goal: goal?.sales || 0,
             pct: goal?.sales > 0 ? mtd.sales / goal.sales * 100 : null,
         };
@@ -479,18 +550,8 @@ async function renderStoreRace() {
             </div>`).join('');
     }
 
-    const body = document.getElementById('store-benchmark-body');
-    if (body) {
-        body.innerHTML = rows.map(r => `
-            <tr class="border-b border-surface-100 dark:border-accent-800">
-                <td class="py-2 px-3 font-semibold">${esc(r.shop.name)}</td>
-                <td class="py-2 px-3 text-right">${yen(r.mtd.sales)}</td>
-                <td class="py-2 px-3 text-right font-semibold">${r.pct === null ? '—' : pct(r.pct, 0)}</td>
-                <td class="py-2 px-3 text-right">${yen(r.k.unitPrice)}</td>
-                <td class="py-2 px-3 text-right">${num(r.k.newVisits)}名</td>
-                <td class="py-2 px-3 text-right">${pct(r.k.cancelRate)}</td>
-            </tr>`).join('');
-    }
+    lastRace = rows;
+    renderStoreBenchmark();
 
     // レーダーチャート（各指標を店舗間の最大値=100で正規化）
     const theme = chartTheme();
@@ -528,6 +589,29 @@ async function renderStoreRace() {
             pointRadius: 2,
         })),
     });
+}
+
+// 店舗ベンチマークの表（今月）: 売上（合計）・施術・物販・達成率・客単価・新規・キャンセル率
+function renderStoreBenchmark() {
+    const body = document.getElementById('store-benchmark-body');
+    if (!body || !lastRace) return;
+    const t = todayJst();
+    const months = [monthKey({ y: t.y, m: t.m })];
+    body.innerHTML = lastRace.map(r => {
+        const sp = summarySplit(r.summary, { months, shopId: r.shop.id, staffId: 'all' });
+        const retail = Math.min(sp.retail, Math.max(0, r.mtd.sales));
+        return `
+            <tr class="border-b border-surface-100 dark:border-accent-800">
+                <td class="py-2 px-3 font-semibold">${esc(r.shop.name)}</td>
+                <td class="py-2 px-3 text-right">${yen(r.mtd.sales)}</td>
+                <td class="py-2 px-3 text-right tabular-nums">${yen(r.mtd.sales - retail)}</td>
+                <td class="py-2 px-3 text-right tabular-nums ${retail ? '' : 'text-surface-400'}">${yen(retail)}</td>
+                <td class="py-2 px-3 text-right font-semibold">${r.pct === null ? '—' : pct(r.pct, 0)}</td>
+                <td class="py-2 px-3 text-right">${yen(r.k.unitPrice)}</td>
+                <td class="py-2 px-3 text-right">${num(r.k.newVisits)}名</td>
+                <td class="py-2 px-3 text-right">${pct(r.k.cancelRate)}</td>
+            </tr>`;
+    }).join('');
 }
 
 // ---- 日報サマリ: 次回予約率・ブログ/SNS更新（手入力データ）----
@@ -668,67 +752,139 @@ function renderBlogProgress() {
 // ---- スタッフパフォーマンス ----
 function renderStaffSummary() {
     const byStaff = state.data.summary?.by_staff || [];
-    const prevByStaff = state.data.summaryPrev?.by_staff || [];
     const section = document.getElementById('staff-summary-section');
     if (!section) return;
     section.classList.toggle('hidden', byStaff.length === 0);
     setText('staff-summary-period', `${monthLabel(state.filters.anchor)}${state.filters.periodKind === 'month' ? '' : 'までの' + { '3months': '3ヶ月', '6months': '6ヶ月', year: '1年' }[state.filters.periodKind]}・売上順`);
+    renderStaffCards();
+    // ランキングはサーバーで並べる（全店舗をまたぐため）。サマリーを開いているときだけ取りに行く
+    if (state.ui.activeTab === 'overview') renderRankings();
+    else rankingsStale = true;
+}
 
-    const rows = byStaff.map(r => ({ ...r, k: kpisOf(r) })).sort((a, b) => b.k.sales - a.k.sales);
-    const limit = state.session?.role === 'staff' ? 3 : rows.length;
-
+// スタッフのカード（表示中の店舗・売上順）: 売上（合計）と施術・物販
+function renderStaffCards() {
     const cards = document.getElementById('staff-cards-view');
-    if (cards) {
-        cards.innerHTML = rows.slice(0, Math.min(limit, 9)).map((r, i) => `
+    if (!cards) return;
+    const byStaff = state.data.summary?.by_staff || [];
+    const rows = byStaff.map(r => ({ ...r, k: kpisOf(r) })).sort((a, b) => b.k.sales - a.k.sales);
+    const limit = state.session?.role === 'staff' ? 3 : 9;
+    const months = rangeMonths();
+    cards.innerHTML = rows.slice(0, limit).map((r, i) => {
+        const sp = staffSplit(r, { months });
+        return `
             <div class="premium-card staff-mini-card p-4 flex items-center gap-3">
-                <div class="w-10 h-10 rounded-full gradient-${['primary', 'accent', 'sage'][i % 3]} flex items-center justify-center text-white font-display">${esc((r.staff_name || '?').charAt(0))}</div>
+                <div class="w-10 h-10 rounded-full gradient-${['primary', 'accent', 'sage'][i % 3]} flex items-center justify-center text-white font-display flex-shrink-0">${esc((r.staff_name || '?').charAt(0))}</div>
                 <div class="min-w-0 flex-1">
                     <p class="font-semibold text-sm text-accent-900 truncate">${esc(r.staff_name || '不明')}</p>
                     <p class="text-xs text-surface-500">${num(r.k.visits)}名来店 / 新規${num(r.k.newVisits)}</p>
+                    <p class="text-[10px] text-surface-500">単価 ${yenShort(r.k.unitPrice)}</p>
                 </div>
                 <div class="text-right">
                     <p class="font-display font-bold text-accent-900">${yenShort(r.k.sales)}</p>
-                    <p class="text-[10px] text-surface-500">単価 ${yenShort(r.k.unitPrice)}</p>
+                    <p class="text-[10px] text-surface-500 tabular-nums whitespace-nowrap"><span class="kpi-split-dot service inline-block mr-1"></span>施術 ${yenShort(sp.service)}</p>
+                    <p class="text-[10px] text-surface-500 tabular-nums whitespace-nowrap"><span class="kpi-split-dot retail inline-block mr-1"></span>物販 ${yenShort(sp.retail)}</p>
                 </div>
-            </div>`).join('');
-    }
-
-    renderRanking('sales-ranking-list', rows, r => r.k.sales, v => yen(v), prevByStaff, p => salesOf(p), limit);
-    renderRanking('new-customers-ranking-list', [...rows].sort((a, b) => b.k.newVisits - a.k.newVisits), r => r.k.newVisits, v => `${num(v)}名`, prevByStaff, p => p.new_visit_count || 0, limit);
-    renderRanking('unit-price-ranking-list', [...rows].sort((a, b) => b.k.unitPrice - a.k.unitPrice), r => r.k.unitPrice, v => yen(v), null, null, limit);
+            </div>`;
+    }).join('');
 }
 
-function renderRanking(containerId, sorted, valueOf, fmt, prevRows, prevValueOf, limit) {
+// ランキング: この店舗 / 全店舗（店舗をまたいで並べる）。全店舗表示中（オーナー・マネージャー）は最初から全店舗
+async function renderRankings() {
+    if (!state.data.summary) return;
+    rankingsStale = false;
+    const brandWide = currentShopId() === 'all';
+    const cross = brandWide || rankUi.scope === 'all';
+    document.getElementById('rank-scope')?.classList.toggle('hidden', brandWide);
+    setSegActive('rank-scope', 'rankScope', rankUi.scope);
+    setSegActive('rank-sales-kind', 'rankKind', rankUi.kind);
+    const lists = ['sales-ranking-list', 'new-customers-ranking-list', 'unit-price-ranking-list']
+        .map(id => document.getElementById(id)).filter(Boolean);
+    for (const el of lists) el.classList.add('rank-loading');
+    const token = ++rankToken;
+    let data;
+    try {
+        data = await loadRanking({ cross });
+    } catch (e) {
+        if (token !== rankToken) return;
+        console.warn('ranking load', e);
+        lastRanking = null;
+        for (const el of lists) {
+            el.classList.remove('rank-loading');
+            el.innerHTML = '<p class="rank-empty">ランキングを読み込めませんでした。更新ボタンで読み直してください</p>';
+        }
+        return;
+    }
+    if (token !== rankToken) return;
+    for (const el of lists) el.classList.remove('rank-loading');
+    lastRanking = { data, cross };
+    drawRankings();
+}
+
+function drawRankings() {
+    if (!lastRanking) return;
+    const { data, cross } = lastRanking;
+    const scopeName = cross ? '全店舗' : shopName(currentShopId());
+    setText('rank-scope-note', `${scopeName}のスタッフ ${num(data.count || 0)}名で比較${data.limited ? '（上位3名とあなたの順位）' : ''}`);
+    const m = data.metrics || {};
+    const empty = { total: 'この期間の売上はまだありません', service: 'この期間の施術売上はまだありません', retail: 'この期間の物販の記録はありません' };
+    drawRankList('sales-ranking-list', m[rankUi.kind] || m.total, v => yen(v), { cross, emptyText: empty[rankUi.kind] });
+    drawRankList('new-customers-ranking-list', m.new, v => `${num(v)}名`, { cross, emptyText: 'この期間の新規来店はまだありません' });
+    drawRankList('unit-price-ranking-list', m.unit, v => yen(v), { cross, emptyText: 'この期間の来店はまだありません' });
+}
+
+const RANK_TOP = 5;
+
+function drawRankList(containerId, metric, fmt, { cross, emptyText }) {
     const el = document.getElementById(containerId);
     if (!el) return;
-    const max = Math.max(...sorted.map(valueOf), 1);
-    // 前期の順位（変動バッジ用）
-    let prevOrder = null;
-    if (prevRows && prevValueOf) {
-        prevOrder = [...prevRows].sort((a, b) => prevValueOf(b) - prevValueOf(a)).map(r => String(r.staff_id));
+    const rows = metric?.rows || [];
+    if (!rows.length) { el.innerHTML = `<p class="rank-empty">${emptyText}</p>`; return; }
+    const staffView = isStaffLocked();
+    const myId = staffView ? String(state.session.staffId) : null;
+    // 自分の店舗（全店舗のランキングで店舗名を色分け）
+    const ownShop = isLocked() ? String(state.session.shopId) : (currentShopId() !== 'all' ? String(currentShopId()) : null);
+    const shown = staffView ? rows.slice(0, 3) : (rankUi.expanded ? rows : rows.slice(0, RANK_TOP));
+    const max = Math.max(...rows.map(r => r.value), metric.me?.value || 0, 1);
+    const opts = { max, fmt, cross, ownShop };
+    let html = shown.map(r => rankRowHtml(r, { ...opts, me: !!myId && String(r.staff_id) === myId })).join('');
+    // スタッフ本人が上位にいないときは、本人の順位を下に出す
+    if (staffView && metric.me && !shown.some(r => String(r.staff_id) === myId)) {
+        html += '<div class="rank-gap" aria-hidden="true">⋮</div>' + rankRowHtml({
+            ...metric.me, staff_id: myId, staff_name: state.session.staffName || 'あなた',
+            shop_id: state.session.shopId, shop_name: state.session.shopName || '',
+        }, { ...opts, me: true });
     }
-    el.innerHTML = sorted.slice(0, limit === 3 ? 3 : 5).map((r, i) => {
-        let moveBadge = '';
-        if (prevOrder) {
-            const prevIdx = prevOrder.indexOf(String(r.staff_id));
-            if (prevIdx === -1) moveBadge = '<span class="rank-move new">NEW</span>';
-            else if (prevIdx > i) moveBadge = `<span class="rank-move up">↑${prevIdx - i}</span>`;
-            else if (prevIdx < i) moveBadge = `<span class="rank-move down">↓${i - prevIdx}</span>`;
-        }
-        return `
-        <div class="flex items-center gap-2 p-2 rounded-lg ${i === 0 ? 'bg-primary-50 dark:bg-primary-900/20' : ''}">
-            <span class="w-6 text-center font-display font-bold ${i < 3 ? 'text-primary-500' : 'text-surface-400'}">${i + 1}</span>
+    if (!staffView && rows.length > RANK_TOP) {
+        html += `<button type="button" class="rank-more" data-rank-more>${rankUi.expanded ? `上位${RANK_TOP}名だけ表示` : `すべて表示（${rows.length}名）`}</button>`;
+    }
+    el.innerHTML = html;
+}
+
+function rankRowHtml(r, { max, fmt, cross, ownShop, me }) {
+    let moveBadge = '';
+    // prevRank: 前期間の順位（null = 前期間は記録なし）。項目が無い種類は上下を出さない
+    if (r.prevRank !== undefined) {
+        if (r.prevRank === null) moveBadge = '<span class="rank-move new">NEW</span>';
+        else if (r.prevRank > r.rank) moveBadge = `<span class="rank-move up">↑${r.prevRank - r.rank}</span>`;
+        else if (r.prevRank < r.rank) moveBadge = `<span class="rank-move down">↓${r.rank - r.prevRank}</span>`;
+    }
+    const shopChip = cross && r.shop_name
+        ? `<span class="rank-shop${ownShop && String(r.shop_id) === ownShop ? ' own' : ''}">${esc(r.shop_name)}</span>`
+        : '';
+    return `
+        <div class="flex items-center gap-2 p-2 rounded-lg ${r.rank === 1 ? 'bg-primary-50 dark:bg-primary-900/20' : ''}${me ? ' rank-row-me' : ''}">
+            <span class="w-6 text-center font-display font-bold ${r.rank <= 3 ? 'text-primary-500' : 'text-surface-400'}">${r.rank}</span>
             <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-1.5">
-                    <p class="text-sm font-medium text-accent-900 truncate">${esc(r.staff_name || '不明')}</p>${moveBadge}
+                <div class="flex items-center gap-1.5 min-w-0">
+                    <p class="text-sm font-medium text-accent-900 truncate">${esc(r.staff_name || '不明')}${me ? '<span class="text-[10px] text-primary-600 ml-1">あなた</span>' : ''}</p>${shopChip}${moveBadge}
                 </div>
                 <div class="w-full bg-surface-100 dark:bg-gray-700 h-1 rounded-full mt-1">
-                    <div class="rank-bar-fill bg-primary-400 h-1 rounded-full" style="width:${valueOf(r) / max * 100}%"></div>
+                    <div class="rank-bar-fill bg-primary-400 h-1 rounded-full" style="width:${Math.max(0, r.value) / max * 100}%"></div>
                 </div>
             </div>
-            <span class="text-sm font-semibold tabular-nums">${fmt(valueOf(r))}</span>
+            <span class="text-sm font-semibold tabular-nums">${fmt(r.value)}</span>
         </div>`;
-    }).join('');
 }
 
 // ---- util ----
