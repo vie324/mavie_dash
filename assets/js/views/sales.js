@@ -1,12 +1,14 @@
-// 売上詳細タブ: 3種の売上・曜日別分析・日別テーブル・CSVエクスポート
+// 売上詳細タブ: 3種の売上・施術/物販の内訳・曜日別分析・日別テーブル・CSVエクスポート
 
-import { state, on, currentStaffId, shopName, staffName, currentShopId } from '../core/state.js';
-import { yen, num, pct, shortDate, dowJa, dowIndex, todayStr } from '../core/format.js';
-import { kpisOf, scopedRow, dowAnalysis, monthlyBuckets, downloadCsv, salesOf } from '../data/salonone.js';
+import { state, on, currentStaffId, shopName, staffName, currentShopId, isStaffLocked } from '../core/state.js';
+import { yen, num, pct, esc, shortDate, dowJa, dowIndex, todayStr, monthLabel } from '../core/format.js';
+import { kpisOf, scopedRow, dowAnalysis, monthlyBuckets, downloadCsv, salesOf, salesBasis, SALES_BASES } from '../data/salonone.js';
 import { ensureChart, applyChartData, chartCommonOptions, chartTheme, BrandColors, makeVGradient } from '../core/charts.js';
+import { staffSplit, summarySplit, rangeMonths, retailSourceLabel } from '../data/split.js';
 
 export function init() {
     on('data:core', render);
+    on('data:manual', renderSplit);
     on('theme', render);
     document.getElementById('sales-csv-btn')?.addEventListener('click', exportCsv);
 }
@@ -32,8 +34,63 @@ function render() {
         }
     }
 
+    renderSplit();
     renderDowChart();
     renderTable();
+}
+
+// 施術・物販の内訳（合計 = 施術＋物販 = 売上）。スタッフ別の表はオーナー・マネージャー・店長が全体を見ているときだけ
+function renderSplit() {
+    const summary = state.data.summary;
+    if (!summary || !document.getElementById('sales-split-section')) return;
+    const staffId = currentStaffId();
+    const months = rangeMonths();
+    const s = summarySplit(summary, { months, staffId });
+    const share = v => (s.total > 0 ? `${(v / s.total * 100).toFixed(1)}%` : '—');
+    setText('split-service', yen(s.service));
+    setText('split-retail', yen(s.retail));
+    setText('split-total', yen(s.total));
+    setText('split-service-sub', `売上の ${share(s.service)}`);
+    setText('split-retail-sub', `売上の ${share(s.retail)}`);
+    setText('split-total-sub', `売上（${SALES_BASES[salesBasis()].short}）`);
+    const scope = staffId !== 'all' ? `${staffName(staffId)}さん` : shopName(currentShopId());
+    const period = state.filters.periodKind === 'month'
+        ? monthLabel(state.filters.anchor)
+        : `${monthLabel(state.filters.anchor)}までの${{ '3months': '3ヶ月', '6months': '6ヶ月', year: '1年' }[state.filters.periodKind]}`;
+    setText('sales-split-sub', `${scope}・${period}`);
+
+    const bar = document.getElementById('split-bar');
+    if (bar) {
+        const sv = s.total > 0 ? s.service / s.total * 100 : 0;
+        const rt = s.total > 0 ? s.retail / s.total * 100 : 0;
+        bar.innerHTML = `<div class="split-bar-seg service" style="width:${sv.toFixed(2)}%" title="施術 ${yen(s.service)}"></div>`
+            + (rt > 0 ? `<div class="split-bar-seg retail" style="width:${rt.toFixed(2)}%" title="物販 ${yen(s.retail)}"></div>` : '');
+    }
+
+    const multi = months.length > 1;
+    setText('split-note', `施術 = 売上（合計）− 物販。物販 = ${retailSourceLabel(s.source)}`
+        + '（SalonOneに物販が無い月は日報入力タブの「物販売上（月次）」の手入力）。'
+        + (multi ? '複数月はSalonOneの物販と手入力の合計です。' : '')
+        + '日別の表・カレンダーは合計のみです（物販の内訳は月単位のため）。');
+
+    const wrap = document.getElementById('split-staff-wrap');
+    const body = document.getElementById('split-staff-body');
+    const showStaff = staffId === 'all' && !isStaffLocked();
+    wrap?.classList.toggle('hidden', !showStaff);
+    if (!showStaff || !body) return;
+    const rows = (summary.by_staff || [])
+        .map(r => ({ r, sp: staffSplit(r, { months }) }))
+        .filter(x => x.sp.total !== 0 || x.sp.retail > 0)
+        .sort((a, b) => b.sp.total - a.sp.total);
+    body.innerHTML = rows.length ? rows.map(({ r, sp }) => `
+        <tr class="border-b border-surface-100 dark:border-accent-800">
+            <td class="py-2 px-3 font-medium">${esc(r.staff_name || '不明')}${sp.source === 'manual' ? ' <span class="text-[9px] text-surface-400 align-middle">物販は手入力</span>' : ''}</td>
+            <td class="py-2 px-3 text-right tabular-nums">${yen(sp.service)}</td>
+            <td class="py-2 px-3 text-right tabular-nums ${sp.retail ? '' : 'text-surface-400'}">${yen(sp.retail)}</td>
+            <td class="py-2 px-3 text-right tabular-nums font-semibold">${yen(sp.total)}</td>
+            <td class="py-2 px-3 text-right tabular-nums text-surface-600">${sp.total > 0 ? pct(sp.retail / sp.total * 100, 1) : '—'}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="5" class="py-6 text-center text-surface-500">この期間のスタッフ別の売上はありません</td></tr>';
 }
 
 function renderDowChart() {

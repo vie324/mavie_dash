@@ -5,7 +5,7 @@ import { apiGet, clearApiCache, ApiError } from './core/api.js';
 import { loadMasters, loadCore, loadMarketing, loadAgeDist, currentRange } from './data/salonone.js';
 import { initChartDefaults, refreshChartsTheme } from './core/charts.js';
 import { setLiveIndicator, toast } from './core/engage.js';
-import { initNav, renderNav, switchTab, defaultTab } from './ui/nav.js';
+import { initNav, renderNav, switchTab, defaultTab, TOOL_TABS } from './ui/nav.js';
 import { initShell } from './ui/shell.js';
 import { todayJst, esc } from './core/format.js';
 
@@ -24,7 +24,7 @@ import * as cashbookView from './views/cashbook.js';
 import * as shiftView from './views/shift.js';
 import * as homeView from './views/home.js';
 import * as guideView from './views/guide.js';
-import { loadManual, monthKeyOf, monthsBetween } from './data/manual.js';
+import { loadManual, monthKeyOf, monthsBetween, isManualLoaded } from './data/manual.js';
 import { loadGoals } from './data/goals.js';
 import { loadInsightsForMonth } from './data/insights.js';
 import { loadPayroll } from './data/payroll.js';
@@ -204,6 +204,13 @@ async function loadTabData(tabId, { force = false } = {}) {
     // 手入力データ: サマリー/マイダッシュボードは今月+対象月、インセンティブ/マーケ/入金突合は対象月
     if (['overview', 'staff-dashboard'].includes(tabId)) {
         for (const m of manualMonths()) need.push(loadManual(m).catch(e => console.warn('manual load', e)));
+    }
+    // 売上の施術・物販の内訳（KPIカードの出るタブ）: 表示期間の各月の物販の手入力。読み込み済みの月は読み直さない
+    if (!TOOL_TABS.has(tabId)) {
+        const r = currentRange();
+        for (const m of monthsBetween(r.from, r.to)) {
+            if (!isManualLoaded(m)) need.push(loadManual(m).catch(e => console.warn('manual load', e)));
+        }
     }
     if (tabId === 'home') need.push(homeView.loadHomeData({ force }).catch(e => console.warn('home load', e)));
     // 予約データからの推定（β）: 日報サマリ（対象月）とマイ成績（今月）

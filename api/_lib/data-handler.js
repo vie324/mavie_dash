@@ -6,9 +6,10 @@
 'use strict';
 
 const { fetchSalonOne, fetchAllPages, stripCustomerPii, isDemo, UpstreamError } = require('./salonone');
-const { kvAvailable, kvStatus } = require('./kv');
+const { kvAvailable, kvStatus, kvGet } = require('./kv');
 const { appointmentInsights } = require('./insights');
 const { getSession, passwordConfigStatus, accountsSummary } = require('./auth');
+const { buildRanking, monthsBetween } = require('./ranking');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -239,6 +240,43 @@ module.exports = async (req, res) => {
                     } catch (_) { /* スタッフ一覧が取れない場合はそのまま */ }
                 }
                 return res.end(JSON.stringify({ data: arr }));
+            }
+
+            // スタッフのランキング（売上 合計/施術/物販・新規・客単価）。scope=all は全店舗をまたいで並べる
+            // （店長・スタッフも全店舗を見られる。スタッフには上位3名と本人の順位だけ: api/_lib/ranking.js）
+            case 'sales/ranking': {
+                const params = pickParams(url, ['from', 'to', 'prev_from', 'prev_to', 'basis', 'scope', 'shop_id']);
+                if (!params.from || !params.to || !validRange(params)) return bad(res, 400, 'invalid_request', { fields: ['from', 'to'] });
+                const prevOk = !!(params.prev_from && params.prev_to && validRange({ from: params.prev_from, to: params.prev_to }));
+                const scope = params.scope === 'all' ? 'all' : 'shop';
+                let shopId = null;
+                if (scope === 'shop') {
+                    shopId = locked ? session.shopId : (params.shop_id || null);
+                    if (shopId !== null && !/^\d+$/.test(String(shopId))) return bad(res, 400, 'invalid_request', { fields: ['shop_id'] });
+                }
+                const shopQ = shopId !== null ? { shop_id: shopId } : {};
+                const months = monthsBetween(params.from, params.to);
+                const listOf = raw => (Array.isArray(raw) ? raw : (raw?.data || []));
+                const [summary, prevSummary, staffs, shops, manualByMonth] = await Promise.all([
+                    fetchSalonOne('sales/summary', { from: params.from, to: params.to, ...shopQ }).then(normalizeSummary),
+                    prevOk
+                        ? fetchSalonOne('sales/summary', { from: params.prev_from, to: params.prev_to, ...shopQ }).then(normalizeSummary).catch(() => null)
+                        : Promise.resolve(null),
+                    // 所属店舗と店舗名の対応だけに使う（スタッフの個人情報は返さない）
+                    fetchSalonOne('staffs', {}).then(raw => listOf(raw).map(s => ({ id: s.id, shop_id: s.shop_id ?? null }))).catch(() => []),
+                    fetchSalonOne('shops', {}).then(raw => listOf(raw).map(s => ({ id: s.id, name: s.name }))).catch(() => []),
+                    // 日報入力タブの物販売上（月次・手入力）。SalonOne に物販が無い月の物販に使う
+                    kvAvailable()
+                        ? Promise.all(months.map(m => kvGet(`vie:manual:${m}`).then(d => [m, d?.monthly || {}]).catch(() => [m, {}])))
+                            .then(Object.fromEntries)
+                        : Promise.resolve({}),
+                ]);
+                const out = buildRanking({
+                    summary, prevSummary, staffs, shops, manualByMonth, months,
+                    basis: params.basis, shopId,
+                    viewer: { role: session.role, staffId: session.staffId ?? null },
+                });
+                return res.end(JSON.stringify({ from: params.from, to: params.to, ...out }));
             }
 
             case 'shops': {
