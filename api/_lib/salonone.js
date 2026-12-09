@@ -25,6 +25,21 @@ const TTL = {
     'appointments': 300,
 };
 
+// 今日1日だけの売上集計（日報入力の来店数 = 次回予約の分母など）は、会計が済むたびに数が増えるので短めにする
+const TODAY_ONLY_TTL = { 'sales/summary': 60 };
+
+/** 今日の日付（日本時間）'YYYY-MM-DD' */
+function jstToday(now = Date.now()) {
+    return new Date(now + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/** キャッシュの秒数 */
+function ttlSeconds(path, params, now = Date.now()) {
+    const p = params || {};
+    if (TODAY_ONLY_TTL[path] && p.from && p.from === p.to && p.to === jstToday(now)) return TODAY_ONLY_TTL[path];
+    return TTL[path] || 300;
+}
+
 const cache = new Map();     // url -> { expires, value }
 const inflight = new Map();  // url -> Promise
 
@@ -70,7 +85,7 @@ async function rawFetch(path, params) {
 // キャッシュ付き取得。エラー時は期限切れキャッシュがあればそれを返す（stale-if-error）。
 async function fetchSalonOne(path, params) {
     const url = buildUrl(path, params);
-    const ttl = (TTL[path] || 300) * 1000;
+    const ttl = ttlSeconds(path, params) * 1000;
     const hit = cache.get(url);
     const now = Date.now();
     if (hit && hit.expires > now) return hit.value;
@@ -129,4 +144,4 @@ function stripCustomerPii(row) {
     return out;
 }
 
-module.exports = { fetchSalonOne, fetchAllPages, stripCustomerPii, isDemo, UpstreamError };
+module.exports = { fetchSalonOne, fetchAllPages, stripCustomerPii, isDemo, UpstreamError, ttlSeconds, jstToday };

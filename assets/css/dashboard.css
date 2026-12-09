@@ -2696,6 +2696,8 @@ body:not([data-active-tab="overview"]):not([data-active-tab="sales"]) #kpi-grid 
 .input-ref-tag.beta { background: #b8956a; }
 .input-ref b { font-variant-numeric: tabular-nums; color: #3d4859; }
 .dark .input-ref b { color: #f5efe8; }
+.input-ref-note { font-size: 11px; color: #8a8178; white-space: nowrap; }
+.dark .input-ref-note { color: #a8a097; }
 
 .input-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (min-width: 768px) { .input-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -2819,6 +2821,9 @@ body:not([data-active-tab="overview"]):not([data-active-tab="sales"]) #kpi-grid 
 .stepper-denom { font-weight: 700; color: #866644; white-space: nowrap; }
 .dark .stepper-denom { color: #dcc9b3; }
 .stepper-warn { font-size: 11px; font-weight: 700; color: #b3564a; margin-top: 4px; }
+.stepper-warn-note { display: block; margin-top: 2px; font-weight: 500; color: #8a6d4a; }
+.dark .stepper-warn-note { color: #c9b08e; }
+#input-next-warn { margin-bottom: 8px; }
 
 .input-savebar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .input-clear-btn { min-height: 44px !important; padding: 0 16px; border-radius: 12px; font-size: 13px; font-weight: 600; color: #7a7167; background: rgba(127,127,127,0.08); }
