@@ -30,12 +30,18 @@ export function presetInput({ date, staffId } = {}) {
     dirty = false;
 }
 const monthSummaries = {}; // 'YYYY-MM' → sales/summary（次回予約率の分母用）
-const daySummaries = {};   // 'YYYY-MM-DD:shop' → その日1日の sales/summary（スタッフ別の来店数 = 分母）
+// 'YYYY-MM-DD:shop' → { sum, at }: 最後に取れた、その日1日の sales/summary（スタッフ別の来店数 = 分母）と取得時刻。
+// SalonOne の来店数は会計が済んだお客様だけを数えるため、今日の分は会計が進むと増える。
+// 一度取った値を使い続けないよう、表示のたび（タブを開く・更新ボタン・自動更新）に取り直す（今日は1分、過去の日は5分のキャッシュ）
+const daySummaries = {};
+const DAY_TTL_TODAY = 60 * 1000;
+const DAY_TTL_PAST = 5 * 60 * 1000;
 
 export function init() {
     on('tab:shown', id => { if (id === 'input') refresh(); });
     on('data:manual', () => { if (active()) render(); });
-    on('data:core', () => { if (active()) { renderContextHint(); renderSummary(); } });
+    // 更新ボタン・自動更新のあとは、その日の来店数（分母）も取り直す
+    on('data:core', () => { if (active()) { renderContextHint(); renderSummary(); renderRef(); } });
     on('masters', () => { renderStaffOptions(); });
     on('filters', () => {
         syncStaffFromHeader();
@@ -611,24 +617,42 @@ function dayKey(date) {
     return `${date}:${currentShopId()}`;
 }
 
-async function ensureDaySummary(date) {
+// fresh: 画面内のキャッシュを使わずに取り直し、キャッシュも新しい値にする（保存前の確認用）。取得に失敗したときは直前の値を使う
+async function ensureDaySummary(date, { fresh = false } = {}) {
     const key = dayKey(date);
-    if (daySummaries[key]) return daySummaries[key];
     const shopId = currentShopId();
+    const params = { from: date, to: date, ...(shopId === 'all' ? {} : { shop_id: shopId }) };
     try {
-        daySummaries[key] = await apiGetCached('sales/summary', { from: date, to: date, ...(shopId === 'all' ? {} : { shop_id: shopId }) }, 300000);
+        const sum = await apiGetCached('sales/summary', params, date === todayStr() ? DAY_TTL_TODAY : DAY_TTL_PAST, { fresh });
+        if (sum) daySummaries[key] = { sum, at: Date.now() };
     } catch (e) {
         console.warn('day summary', e);
     }
-    return daySummaries[key];
+    return daySummaries[key]?.sum || null;
 }
 
 // そのスタッフのその日の来店数（新規・再来）。取得前は null
 function staffDayVisits(date, staffId) {
-    const sum = daySummaries[dayKey(date)];
+    const sum = daySummaries[dayKey(date)]?.sum;
     if (!sum) return null;
     const r = (sum.by_staff || []).find(x => String(x.staff_id) === String(staffId));
     return { newV: r?.new_visit_count || 0, repV: r?.repeat_visit_count || 0 };
+}
+
+// 来店数を取った時刻（今日の分だけ「18:18時点」と出す）
+function dayVisitsAsOf(date) {
+    const at = daySummaries[dayKey(date)]?.at;
+    if (!at || date !== todayStr()) return '';
+    return new Date(at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+}
+
+// 次回予約の入力が来店数（SalonOne）を超えている項目
+function overVisits(t, v) {
+    const over = [];
+    if (!v) return over;
+    if (t.n > v.newV) over.push({ kind: 'new', count: t.n, visits: v.newV });
+    if (t.r + t.no > v.repV) over.push({ kind: 'repeat', count: t.r + t.no, visits: v.repV });
+    return over;
 }
 
 let refSeq = 0;
@@ -648,8 +672,10 @@ async function renderRef() {
     const est = staffDayEstimate(ins, staffId, date);
     const rows = [];
     if (v) {
+        const asOf = dayVisitsAsOf(date);
         rows.push(`<div class="input-ref-row"><span class="input-ref-tag">SalonOne</span>
-            <span>${esc(selectedStaffName())}さんの来店 <b>新規 ${num(v.newV)}名</b>・<b>2回目以降 ${num(v.repV)}名</b></span></div>`);
+            <span>${esc(selectedStaffName())}さんの来店 <b>新規 ${num(v.newV)}名</b>・<b>2回目以降 ${num(v.repV)}名</b>
+            <small class="input-ref-note">（会計済みのお客様${asOf ? `・${asOf}時点` : ''}）</small></span></div>`);
     }
     // 予約データからの推定（β）は確認用の目安として表示する（媒体は分からないため入力欄には入れない）
     if (est && est.visits > 0) {
@@ -666,17 +692,22 @@ async function renderRef() {
     updateWarnings();
 }
 
-// 来店数（SalonOne）を超える次回予約数に注意を出す
+// 来店数（SalonOne）を超える次回予約数に注意を出す（保存はできる）。
+// SalonOne の来店数は会計済みのお客様だけなので、会計前のお客様がいると少なく出る
+const OVER_NOTE = 'SalonOneの来店数は会計が済んだお客様だけを数えます。会計前のお客様がいるときは、このまま保存して大丈夫です';
+
+function overText(o) {
+    return o.kind === 'new'
+        ? `新規（${o.count}名）が、SalonOneの新規来店（${o.visits}名）より多くなっています`
+        : `2回目以降（取れた＋取れなかった ${o.count}名）が、SalonOneの2回目以降の来店（${o.visits}名）より多くなっています`;
+}
+
 function updateWarnings() {
     const warn = document.getElementById('input-next-warn');
     if (!warn) return;
-    const v = staffDayVisits(currentDate, selectedStaffId());
-    const t = nextTotals();
-    const msgs = [];
-    if (v && t.n > v.newV) msgs.push(`新規が、この日の新規来店（${v.newV}名）より多くなっています`);
-    if (v && t.r + t.no > v.repV) msgs.push(`2回目以降（取れた＋取れなかった ${t.r + t.no}名）が、この日の2回目以降の来店（${v.repV}名）より多くなっています`);
-    warn.textContent = msgs.join(' / ');
-    warn.classList.toggle('hidden', msgs.length === 0);
+    const over = overVisits(nextTotals(), staffDayVisits(currentDate, selectedStaffId()));
+    warn.innerHTML = over.length ? `${esc(over.map(overText).join(' / '))}。<span class="stepper-warn-note">${esc(OVER_NOTE)}</span>` : '';
+    warn.classList.toggle('hidden', over.length === 0);
 }
 
 // ---- 保存 ----
@@ -697,15 +728,21 @@ async function saveDaily() {
     const t = nextTotals();
     if (t.n + t.r + t.no === 0 && Object.keys(FIELD_IDS).every(f => entry[f] === null)
         && !window.confirm('次回予約0件として保存しますか？（ブログ・SNS・口コミも空のままです）')) return;
-    // 入力の目安: 次回予約数がそのスタッフのその日の来店数（SalonOne）を超えていたら確認
-    const v = staffDayVisits(currentDate, staffId);
-    if (v) {
-        const over = [];
-        if (t.n > v.newV) over.push(`新規 ${t.n}（新規来店 ${v.newV}名）`);
-        if (t.r + t.no > v.repV) over.push(`2回目以降 取れた＋取れなかった ${t.r + t.no}（2回目以降の来店 ${v.repV}名）`);
-        if (over.length && !window.confirm(`次回予約数が来店数を超えています: ${over.join('・')}。このまま保存しますか？`)) return;
-    }
+    // 入力の目安: 次回予約数がそのスタッフのその日の来店数（SalonOne）を超えていたら、
+    // まず来店数を取り直す（画面を開いたあとに会計が済んだ分を反映）。それでも超えていれば確認する
     const btn = document.getElementById('input-daily-save');
+    const date = currentDate;
+    if (overVisits(t, staffDayVisits(date, staffId)).length) {
+        btn.disabled = true;
+        btn.textContent = '来店数を確認中…';
+        await ensureDaySummary(date, { fresh: true });
+        btn.disabled = false;
+        btn.textContent = '保存';
+        if (date !== currentDate || staffId !== selectedStaffId()) return; // 確認中に日付・スタッフが変わった
+        renderRef();
+        const over = overVisits(t, staffDayVisits(date, staffId));
+        if (over.length && !window.confirm(`${over.map(overText).join('\n')}。\n\n${OVER_NOTE}。\n\nこのまま保存しますか？`)) return;
+    }
     btn.disabled = true;
     btn.textContent = '保存中…';
     try {

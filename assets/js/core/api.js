@@ -52,10 +52,11 @@ export function aiGenerate(prompt) {
 
 // 簡易メモ化（同一キーの多重リクエスト防止 + セッション内キャッシュ）
 const memo = new Map();
-export function apiGetCached(path, params, ttlMs = 120000) {
+// fresh: キャッシュがあっても取り直し、取れた値でキャッシュを置き換える
+export function apiGetCached(path, params, ttlMs = 120000, { fresh = false } = {}) {
     const key = path + JSON.stringify(params || {});
     const hit = memo.get(key);
-    if (hit && hit.expires > Date.now()) return hit.promise;
+    if (!fresh && hit && hit.expires > Date.now()) return hit.promise;
     const promise = apiGet(path, params).catch(err => {
         memo.delete(key);
         throw err;
