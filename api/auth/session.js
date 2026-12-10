@@ -6,8 +6,8 @@
 'use strict';
 
 const {
-    getSession, setSessionCookie, resolveContext,
-    requiredAuthFor, isDemo,
+    readSession, renewSessionIfDue, setSessionCookie, resolveContext,
+    requiredAuthFor, isDemo, sessionTtlSec,
 } = require('../_lib/auth');
 
 // 上位ロールのセッションは下位コンテキストをそのまま閲覧できる
@@ -50,7 +50,7 @@ module.exports = async (req, res) => {
         const staffParam = url.searchParams.get('staff') || '';
         const modeParam = url.searchParams.get('mode') || '';
 
-        const session = getSession(req);
+        const session = await readSession(req);
         let ctx;
         try {
             ctx = await resolveContext(storeParam, staffParam, modeParam);
@@ -61,6 +61,7 @@ module.exports = async (req, res) => {
 
         const body = {
             demo: isDemo(),
+            loginDays: Math.round(sessionTtlSec() / 86400), // ログインを保つ日数（ログイン画面の案内用）
             context: {
                 role: ctx.role,
                 shopId: ctx.shopId ?? null,
@@ -78,6 +79,8 @@ module.exports = async (req, res) => {
 
         const atRoot = !storeParam && !staffParam && !modeParam;
         if (sessionMatches(session, ctx, atRoot)) {
+            // 開くたびにログインの期限を延ばす（1日1回）
+            await renewSessionIfDue(res, session);
             if (atRoot && session.role !== 'admin') {
                 body.context = { role: session.role, shopId: session.shopId ?? null, shopName: session.shopName ?? null, staffId: session.staffId ?? null, staffName: session.staffName ?? null, reason: null };
             }
@@ -93,7 +96,7 @@ module.exports = async (req, res) => {
         const needsPassword = (await requiredAuthFor(ctx)).type !== 'none';
         if (!needsPassword) {
             const payload = sessionPayload(ctx);
-            setSessionCookie(res, payload);
+            await setSessionCookie(res, { ...payload, storeParam: ctx.storeParam, staffParam: ctx.staffParam });
             res.statusCode = 200;
             return res.end(JSON.stringify({ ...body, authenticated: true, session: payload, autoIssued: true }));
         }

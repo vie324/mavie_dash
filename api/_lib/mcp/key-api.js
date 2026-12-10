@@ -5,7 +5,7 @@
 
 'use strict';
 
-const { getSession, readJsonBody } = require('../auth');
+const { readSession, readJsonBody } = require('../auth');
 const { kvAvailable } = require('../kv');
 const { issueKey, revokeKey, keyStatus } = require('./keys');
 
@@ -17,7 +17,7 @@ function send(res, status, body) {
 }
 
 module.exports = async function mcpKeyHandler(req, res) {
-    const session = getSession(req);
+    const session = await readSession(req);
     if (!session) return send(res, 401, { error: 'auth_required' });
     if (session.role !== 'admin') return send(res, 403, { error: 'forbidden', detail: 'Claude 連携の設定はオーナーのみ可能です' });
     try {

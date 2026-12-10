@@ -8,7 +8,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { getSession } = require('./_lib/auth');
+const { readSession } = require('./_lib/auth');
 const { canAccessShop, MONTH_RE } = require('./_lib/cashbook');
 const S = require('./_lib/storage');
 
@@ -53,7 +53,7 @@ function sniff(buf) {
 
 module.exports = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const session = getSession(req);
+    const session = await readSession(req);
     if (!session) return bad(res, 401, 'auth_required');
     if (session.role === 'staff') return bad(res, 403, 'forbidden');
     if (!S.storageAvailable()) return bad(res, 501, 'storage_unconfigured', { detail: '領収書の写真の保存には Supabase が必要です' });

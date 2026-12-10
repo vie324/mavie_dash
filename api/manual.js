@@ -16,7 +16,7 @@
 
 'use strict';
 
-const { getSession, readJsonBody } = require('./_lib/auth');
+const { readSession, readJsonBody } = require('./_lib/auth');
 const { kvAvailable, kvGet, kvUpdate } = require('./_lib/kv');
 const { fetchSalonOne } = require('./_lib/salonone');
 
@@ -209,7 +209,7 @@ module.exports = async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
 
-    const session = getSession(req);
+    const session = await readSession(req);
     if (!session) return bad(res, 401, 'auth_required');
 
     const url = new URL(req.url, 'http://localhost');

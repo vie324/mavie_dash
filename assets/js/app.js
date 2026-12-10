@@ -1,7 +1,7 @@
 // エントリポイント: 認証 → マスタ取得 → 初期表示 → 自動更新
 import { ensureAuthenticated } from './core/auth.js';
 import { state, emit, on, isLocked, isStaffLocked, currentShopId } from './core/state.js';
-import { apiGet, clearApiCache, ApiError } from './core/api.js';
+import { apiGet, clearApiCache, ApiError, authLogout } from './core/api.js';
 import { loadMasters, loadCore, loadMarketing, loadAgeDist, currentRange } from './data/salonone.js';
 import { initChartDefaults, refreshChartsTheme } from './core/charts.js';
 import { setLiveIndicator, toast } from './core/engage.js';
@@ -151,8 +151,8 @@ async function refreshAll({ silent = false } = {}) {
         state.ui.loadError = e;
         setLiveIndicator('error');
         if (e instanceof ApiError && e.status === 401) {
-            // セッション期限切れ（24時間）: 再読み込みで再認証する
-            toast('セッションの有効期限が切れました。再読み込みします', 'warn');
+            // ログインの期限切れ（30日使わなかった）・パスワードの変更やアカウントの削除: 再読み込みで再認証する
+            toast('ログインの有効期限が切れたか、パスワードが変わりました。再読み込みします', 'warn');
             setTimeout(() => location.reload(), 1500);
         } else if (e instanceof ApiError && e.code === 'rate_limited') {
             toast(`アクセスが集中しています。${e.body.retryAfter || 30}秒後に自動再試行します`, 'warn');
@@ -298,6 +298,21 @@ function bindFilterEvents() {
         refreshAll();
     });
     for (const btn of document.querySelectorAll('.js-dark-toggle')) btn.addEventListener('click', toggleDarkMode);
+    for (const btn of document.querySelectorAll('.js-logout')) btn.addEventListener('click', logout);
+}
+
+// ログアウト: この端末のログインを終える（共用の端末・別の人に替わるとき）
+async function logout() {
+    if (!window.confirm('ログアウトしますか？\n次に開くときはパスワードの入力が必要です。')) return;
+    try {
+        await authLogout();
+    } catch (e) {
+        console.error('logout', e);
+        toast('ログアウトできませんでした。通信を確認してください', 'error');
+        return;
+    }
+    clearApiCache();
+    location.reload();
 }
 
 function onFiltersChanged() {

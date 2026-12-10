@@ -14,7 +14,7 @@
 
 const crypto = require('crypto');
 const { promisify } = require('util');
-const { getSession, readJsonBody, invalidateAccountsCache } = require('./_lib/auth');
+const { readSession, readJsonBody, invalidateAccountsCache } = require('./_lib/auth');
 const { kvAvailable, kvGet, kvUpdate } = require('./_lib/kv');
 const { fetchSalonOne } = require('./_lib/salonone');
 
@@ -108,7 +108,7 @@ module.exports = async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
 
-    const session = getSession(req);
+    const session = await readSession(req);
     if (!session) return bad(res, 401, 'auth_required');
     if (session.role === 'staff') return bad(res, 403, 'forbidden');
 

@@ -8,7 +8,7 @@
 const { fetchSalonOne, fetchAllPages, stripCustomerPii, isDemo, UpstreamError } = require('./salonone');
 const { kvAvailable, kvStatus, kvGet } = require('./kv');
 const { appointmentInsights } = require('./insights');
-const { getSession, passwordConfigStatus, accountsSummary } = require('./auth');
+const { readSession, renewSessionIfDue, passwordConfigStatus, accountsSummary } = require('./auth');
 const { buildRanking, monthsBetween } = require('./ranking');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -175,11 +175,13 @@ module.exports = async (req, res) => {
     res.setHeader('Cache-Control', 'private, max-age=60');
     if (req.method !== 'GET') return bad(res, 405, 'method_not_allowed');
 
-    const session = getSession(req);
+    const session = await readSession(req);
     if (!session) {
         res.setHeader('Cache-Control', 'no-store');
         return bad(res, 401, 'auth_required');
     }
+    // 画面を開いたままでも、使っている間はログインの期限を延ばす（1日1回）
+    await renewSessionIfDue(res, session);
 
     const path = parseSubPath(req);
     const url = new URL(req.url, 'http://localhost');
