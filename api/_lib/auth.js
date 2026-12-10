@@ -13,7 +13,18 @@ const { fetchSalonOne, isDemo } = require('./salonone');
 const { kvAvailable, kvGet } = require('./kv');
 
 const COOKIE_NAME = 'vie_session';
-const SESSION_TTL_SEC = 24 * 3600;
+const DAY_SEC = 24 * 3600;
+// ログインを保つ期間: 既定30日（環境変数 SESSION_TTL_DAYS で1〜365日）。
+// 使っている間は1日1回、期限を延ばす（開くたびにパスワードを入れなくてよい。30日開かなければ再ログイン）
+const RENEW_AFTER_SEC = DAY_SEC;
+// 資格情報の版（cv）を確かめられなかったときに出すセッションは、従来どおり24時間で切れる
+const UNCHECKED_TTL_SEC = DAY_SEC;
+
+function sessionTtlSec() {
+    const d = Number(process.env.SESSION_TTL_DAYS);
+    const days = isFinite(d) && d >= 1 ? Math.min(365, Math.floor(d)) : 30;
+    return days * DAY_SEC;
+}
 
 function secret() {
     if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
@@ -30,8 +41,9 @@ function unb64url(s) {
     return Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
 }
 
-function signSession(payload) {
-    const body = b64url(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC }));
+function signSession(payload, ttlSec) {
+    const now = Math.floor(Date.now() / 1000);
+    const body = b64url(JSON.stringify({ ...payload, iat: now, exp: now + ttlSec }));
     const mac = b64url(crypto.createHmac('sha256', secret()).update(body).digest());
     return `${body}.${mac}`;
 }
@@ -64,15 +76,84 @@ function parseCookies(req) {
     return out;
 }
 
+// 署名と期限だけを確かめる（資格情報の版は readSession で確かめる）
 function getSession(req) {
     return verifyToken(parseCookies(req)[COOKIE_NAME]);
 }
 
-function setSessionCookie(res, payload) {
-    const token = signSession(payload);
+// ---- 資格情報の版（cv）----
+// ログインに使ったパスワード（環境変数のパスワード、または設定タブで発行したアカウント）の指紋。
+// パスワードを変えた・アカウントを削除した・パスワードを新しく設定したときは版が変わり、それまでのログインは使えなくなる。
+// サーバーの秘密鍵でHMACするので、クッキーの中身からパスワードは推測できない。
+function fingerprint(s) {
+    return b64url(crypto.createHmac('sha256', secret()).update('cv:' + s).digest()).slice(0, 22);
+}
+
+// セッションに残すのは役割・店舗・スタッフだけ（sp / tp = ログインしたURLの店舗・スタッフ指定。環境変数のパスワードの照合に使う）
+function sessionFields(p) {
+    const out = { role: p.role };
+    if (p.role === 'store' || p.role === 'staff') {
+        out.shopId = p.shopId ?? null;
+        out.shopName = p.shopName ?? null;
+        out.staffId = p.staffId ?? null;
+        out.staffName = p.staffName ?? null;
+    }
+    const sp = p.sp ?? p.storeParam, tp = p.tp ?? p.staffParam;
+    if (sp) out.sp = String(sp).slice(0, 80);
+    if (tp) out.tp = String(tp).slice(0, 80);
+    return out;
+}
+
+function credentialVersion(s, accounts) {
+    if (s.role === 'admin') return fingerprint('admin:' + adminPassword());
+    if (s.role === 'manager') return fingerprint('manager:' + managerPassword());
+    if (s.role === 'store' || s.role === 'staff') {
+        const acc = accounts[s.role === 'staff' ? `staff:${s.staffId}` : `store:${s.shopId}`];
+        if (acc && acc.hash && acc.salt) return fingerprint('account:' + acc.hash);
+        const ctx = { role: s.role, shopId: s.shopId, shopName: s.shopName, staffId: s.staffId, staffName: s.staffName, storeParam: s.sp || '', staffParam: s.tp || '' };
+        return fingerprint('env:' + requiredPasswordFor(ctx));
+    }
+    return fingerprint('unknown:' + s.role);
+}
+
+/**
+ * ログイン・自動発行・期限の延長でセッションクッキーを出す。
+ * 資格情報の版（cv）を確かめられたときは長期（既定30日）、確かめられなかったとき（保存先の一時的な障害）は24時間
+ */
+async function setSessionCookie(res, payload) {
+    const base = sessionFields(payload);
+    const accounts = await loadAccountsChecked();
+    const ttl = accounts.ok ? sessionTtlSec() : UNCHECKED_TTL_SEC;
+    const token = signSession(accounts.ok ? { ...base, cv: credentialVersion(base, accounts.data) } : base, ttl);
     const secure = process.env.NODE_ENV !== 'development' && !process.env.DEV_SERVER;
     res.setHeader('Set-Cookie',
-        `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SEC}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+        `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${ttl}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+}
+
+/**
+ * リクエストのセッション（署名・期限・資格情報の版を確かめる）。無効なら null。
+ * 版の無いセッション（この仕組みの前に出した24時間のもの・確かめられなかったときの24時間のもの）は署名と期限だけで判断する。
+ * 保存先の一時的な障害で版を確かめられないときも、署名と期限だけで判断する（全員がログアウトされないように）
+ */
+async function readSession(req) {
+    const s = getSession(req);
+    if (!s) return null;
+    if (s.cv === undefined) return s;
+    const accounts = await loadAccountsChecked();
+    if (!accounts.ok) return s;
+    return credentialVersion(s, accounts.data) === s.cv ? s : null;
+}
+
+/** 使っている間は期限を延ばす（前回の発行から1日以上たっていれば出し直す） */
+async function renewSessionIfDue(res, session) {
+    if (!session) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (session.iat && now - session.iat < RENEW_AFTER_SEC) return;
+    try {
+        await setSessionCookie(res, session);
+    } catch (e) {
+        console.warn('session renew failed', e);
+    }
 }
 
 function clearSessionCookie(res) {
@@ -241,15 +322,20 @@ function requiredPasswordFor(ctx) {
 // 環境変数のパスワードより優先する。60秒メモリキャッシュ。
 let accountsCache = { at: 0, data: null };
 async function loadAccounts() {
-    if (!kvAvailable()) return {};
-    if (Date.now() - accountsCache.at < 60000 && accountsCache.data) return accountsCache.data;
+    return (await loadAccountsChecked()).data;
+}
+
+// 読めたかどうかも返す（読めなかったときに、版の確認を「不一致」と取り違えないため）
+async function loadAccountsChecked() {
+    if (!kvAvailable()) return { ok: true, data: {} };
+    if (Date.now() - accountsCache.at < 60000 && accountsCache.data) return { ok: true, data: accountsCache.data };
     try {
         const data = (await kvGet('vie:accounts')) || {};
         accountsCache = { at: Date.now(), data };
-        return data;
+        return { ok: true, data };
     } catch (e) {
         console.error('accounts load failed', e);
-        return accountsCache.data || {};
+        return { ok: false, data: accountsCache.data || {} };
     }
 }
 
@@ -358,7 +444,7 @@ function readJsonBody(req) {
 
 module.exports = {
     COOKIE_NAME,
-    getSession, setSessionCookie, clearSessionCookie,
+    readSession, renewSessionIfDue, setSessionCookie, clearSessionCookie, sessionTtlSec,
     resolveContext, requiredStaffPassword, adminPassword,
     requiredPasswordFor, passwordConfigStatus,
     requiredAuthFor, verifyCredential, accountsSummary, invalidateAccountsCache, identifyByPassword,

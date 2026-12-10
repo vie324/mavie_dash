@@ -3,7 +3,7 @@
 
 'use strict';
 
-const { getSession, readJsonBody } = require('./_lib/auth');
+const { readSession, readJsonBody } = require('./_lib/auth');
 
 const MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
 const MAX_PROMPT = 16000;
@@ -15,7 +15,7 @@ module.exports = async (req, res) => {
         res.statusCode = 405;
         return res.end(JSON.stringify({ error: 'method_not_allowed' }));
     }
-    if (!getSession(req)) {
+    if (!(await readSession(req))) {
         res.statusCode = 401;
         return res.end(JSON.stringify({ error: 'auth_required' }));
     }

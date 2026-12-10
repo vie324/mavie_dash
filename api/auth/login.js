@@ -41,7 +41,7 @@ module.exports = async (req, res) => {
                 return res.end(JSON.stringify({ error: 'ambiguous', detail: '同じパスワードのアカウントが複数あります。LINEで届いた専用URLから開いてログインしてください' }));
             }
             const payload = matches[0];
-            setSessionCookie(res, payload);
+            await setSessionCookie(res, payload);
             res.statusCode = 200;
             return res.end(JSON.stringify({ ok: true, session: payload }));
         }
@@ -68,7 +68,8 @@ module.exports = async (req, res) => {
         const payload = (ctx.role === 'admin' || ctx.role === 'manager')
             ? { role: ctx.role }
             : { role: ctx.role, shopId: ctx.shopId, shopName: ctx.shopName, staffId: ctx.staffId ?? null, staffName: ctx.staffName ?? null };
-        setSessionCookie(res, payload);
+        // URLの店舗・スタッフ指定も残す（環境変数のパスワードの照合に使う。画面には返さない）
+        await setSessionCookie(res, { ...payload, storeParam: ctx.storeParam, staffParam: ctx.staffParam });
         res.statusCode = 200;
         return res.end(JSON.stringify({ ok: true, session: payload }));
     } catch (e) {

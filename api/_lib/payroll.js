@@ -27,7 +27,7 @@
 
 'use strict';
 
-const { getSession, readJsonBody } = require('./auth');
+const { readSession, readJsonBody } = require('./auth');
 const { kvAvailable, kvGet, kvUpdate } = require('./kv');
 const { fetchSalonOne } = require('./salonone');
 const { normalizeSummary } = require('./data-handler')._internal;
@@ -187,7 +187,7 @@ module.exports = async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
 
-    const session = getSession(req);
+    const session = await readSession(req);
     if (!session) return bad(res, 401, 'auth_required');
     if (!canRead(session)) return bad(res, 403, 'forbidden', { detail: '給与はオーナーと本人のみ閲覧できます' });
 

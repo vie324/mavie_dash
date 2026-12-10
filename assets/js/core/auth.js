@@ -60,6 +60,8 @@ export async function ensureAuthenticated() {
                 : r === 'manager' ? 'マネージャーログイン'
                 : 'オーナー・店長・スタッフ共通';
         }
+        const keepDays = document.getElementById('login-keep-days');
+        if (keepDays && res.loginDays) keepDays.textContent = String(res.loginDays);
         // トップURL（ホーム画面のアイコンから開いたときなど）: 発行されたパスワードで本人を特定する
         document.getElementById('login-owner-hint')?.classList.toggle('hidden', res.context?.role !== 'admin');
         show(modal);

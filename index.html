@@ -39,7 +39,7 @@
     <script src="assets/vendor/chart.umd.min.js"></script>
     <script src="assets/vendor/lucide.min.js"></script>
 
-    <link rel="stylesheet" href="assets/css/dashboard.css?v=9">
+    <link rel="stylesheet" href="assets/css/dashboard.css?v=10">
 </head>
 <body class="bg-surface-50 text-accent-900 font-sans is-loading is-booting">
 
@@ -63,6 +63,7 @@
                                class="w-full px-4 py-3 border-2 border-surface-300 dark:border-gray-600 rounded-xl focus:outline-none focus:border-primary-500 dark:bg-gray-700 dark:text-white text-lg"
                                placeholder="パスワードを入力" required autofocus>
                         <p id="login-error" class="text-red-500 text-sm mt-2 hidden">パスワードが正しくありません</p>
+                        <p id="login-keep-hint" class="text-xs text-surface-500 dark:text-gray-400 mt-2 leading-relaxed">ログインすると、この端末では<span id="login-keep-days">30</span>日間ログインしたままになります（使っている間は自動で延長）。共用の端末では、使い終わったら右上のメニューから「ログアウト」してください</p>
                     </div>
                     <button type="submit" class="w-full btn-primary py-4 text-lg rounded-xl">ログイン</button>
                 </form>
@@ -160,6 +161,9 @@
                             <button type="button" class="js-dark-toggle filter-dark-row">
                                 <i data-lucide="moon" class="w-4 h-4 js-dark-icon"></i><span class="js-dark-label">ダークモード</span>
                             </button>
+                            <button type="button" class="js-logout filter-dark-row">
+                                <i data-lucide="log-out" class="w-4 h-4"></i><span>ログアウト</span>
+                            </button>
                             <button type="button" id="filter-sheet-done" class="btn-primary py-3 px-6 text-sm w-full">この条件で表示</button>
                         </div>
                     </div>
@@ -172,6 +176,10 @@
                     <button id="dark-mode-toggle" class="btn-secondary app-icon-btn js-dark-toggle desktop-only" title="ダークモード切り替え" aria-label="ダークモード切り替え">
                         <i data-lucide="moon" class="w-4 h-4 js-dark-icon" id="dark-mode-icon"></i>
                         <span id="dark-mode-label" class="sr-only js-dark-label">ダーク</span>
+                    </button>
+
+                    <button type="button" class="btn-secondary app-icon-btn js-logout desktop-only" title="ログアウト" aria-label="ログアウト">
+                        <i data-lucide="log-out" class="w-4 h-4"></i>
                     </button>
 
                     <button id="filter-open-btn" class="btn-secondary app-icon-btn mobile-only" aria-label="表示の切り替え" aria-controls="filter-panel">
@@ -1812,6 +1820,6 @@
         </footer>
     </div>
 
-    <script type="module" src="assets/js/app.js?v=11"></script>
+    <script type="module" src="assets/js/app.js?v=12"></script>
 </body>
 </html>
